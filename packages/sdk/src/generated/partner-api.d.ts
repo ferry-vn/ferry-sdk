@@ -1618,8 +1618,8 @@ export interface components {
              */
             name: string;
             /**
-             * @description National ID of the passenger. Can get all national IDs of an operator from the API `operators/nationals`
-             * @example '1' or 'vn'
+             * @description Nationality code of the passenger **in the operator’s own code list**, not an ISO country code. Take `national_id` from `GET /api/v1/operators/nationals/{operatorId}` for the operator of the voyage; codes differ per operator (Phu Quoc Express: Vietnam = `1`). A code the operator does not know makes ticket issuance fail.
+             * @example 1
              */
             national_id: string;
             /**
@@ -4148,8 +4148,8 @@ export interface components {
              */
             national: string;
             /**
-             * @description National ID of the passenger. Can get all national IDs of an operator from the API `operators/nationals`
-             * @example '1' or 'vn'
+             * @description Nationality code of the passenger in the operator’s own code list (from `GET /api/v1/operators/nationals/{operatorId}`), not an ISO country code.
+             * @example 1
              */
             national_id: string | null;
             /**
@@ -5673,6 +5673,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
+                /** @description Operator ID from `GET /api/v1/operators`. Returns that operator’s nationality codes to send as `national_id`. */
                 id: string;
             };
             cookie?: never;
