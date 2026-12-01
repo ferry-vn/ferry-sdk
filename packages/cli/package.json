@@ -42,6 +42,6 @@
   },
   "dependencies": {
     "@ferryvn/sdk": "1.0.0",
-    "commander": "^15.0.0"
+    "commander": "^15.1.0"
   }
 }
