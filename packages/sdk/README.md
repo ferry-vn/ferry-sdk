@@ -154,18 +154,26 @@ Every request carries an `x-request-id` (generated, or `requestId` per call). Th
 
 ## Webhooks
 
-FerryVN webhooks are configured per organization in the dashboard. They are **not signed** and are delivered **at most once** (one `POST`, 2-second timeout, no retries). Protect your endpoint as follows:
-- Put an unguessable secret in the URL and compare it with `safeEqual`.
-- Answer quickly.
-- Reconcile by polling, because missed events are never resent.
+FerryVN webhooks are configured per organization in the dashboard. Signing follows Standard Webhooks and is on only when that organization enables it: `webhook-id`, `webhook-timestamp`, `webhook-signature`. Verify those headers against the raw body. Do not put the secret in the URL.
+
+Delivery is the same on UAT and production: the sender waits 2 seconds, then retries after 30 seconds, 5 minutes and 30 minutes (4 attempts). Deduplicate on `webhook-id`. `webhook.test` is not retried.
 
 ```ts
+import { createHmac } from 'node:crypto';
 import { parseWebhook, safeEqual } from '@ferryvn/sdk';
 
-app.post('/ferry/hook/:secret', express.json(), (req, res) => {
-  if (!safeEqual(req.params.secret, process.env.FERRY_WEBHOOK_SECRET!)) return res.sendStatus(404);
+app.post('/ferry/hook', express.raw({ type: 'application/json' }), (req, res) => {
+  const raw = req.body.toString('utf8');
+  const id = req.header('webhook-id') ?? '';
+  const timestamp = req.header('webhook-timestamp') ?? '';
+  const expected = createHmac('sha256', process.env.FERRY_WEBHOOK_SECRET!)
+    .update(`${id}.${timestamp}.${raw}`)
+    .digest('base64');
+  const signature = req.header('webhook-signature') ?? '';
+  const ok = signature.split(' ').some((part) => safeEqual(part, `v1,${expected}`));
+  if (!ok) return res.sendStatus(401);
   res.sendStatus(204);
-  const event = parseWebhook({ headers: req.headers, body: req.body }); // typed by x-event-type
+  const event = parseWebhook({ headers: req.headers, body: raw });
   if (event.category === 'booking') refresh(event.data.id);
 });
 ```

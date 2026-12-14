@@ -1,6 +1,6 @@
 {
   "name": "@ferryvn/cli",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Official `ferry` command-line tool for the FerryVN ferry-ticket partner API",
   "license": "Apache-2.0",
   "author": "Ferry VN JSC <hi@ferry.vn> (https://ferry.vn)",
@@ -41,7 +41,7 @@
     "typecheck": "tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {
-    "@ferryvn/sdk": "1.0.0",
+    "@ferryvn/sdk": "1.1.0",
     "commander": "^15.0.0"
   }
 }

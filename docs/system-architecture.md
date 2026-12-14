@@ -155,7 +155,7 @@ Every list resource has `iterate()` built on `paginate` (follows `next_cursor`; 
 | Booking builder (`booking-builder.ts`) | `bookingDrafts.prepare` validates input, loads seat map, voyage and nationals per leg, runs the pure `buildLegTickets` (reports **all** issues at once), quotes vouchers, and assembles `CreateBookingInput`. `bookingDrafts.create` = `prepare` + `bookings.create`. Detail in [section 4](#4-booking-flow-and-the-money-boundary). |
 | Prices (`prices.ts`) | `prices.forRoute` collects voyages (limit 50 per page, `maxVoyages` default 200), de-duplicates, builds entries from stored prices (`source: 'search'`), then re-prices up to `live` voyages from the seat map (`source: 'seat-map'`). `live` ≤ `MAX_LIVE_SEAT_MAPS` (10) or it throws; a live failure sets `liveError` instead of failing the call. |
 | Seat map (`seat-map.ts`) | `flattenSeatMap` turns parallel per-floor arrays into one object per seat; `seatRef` = `NAME#POSITION_ID` to disambiguate duplicate seat names. |
-| Webhooks (`webhooks.ts`) | `parseWebhook({headers, body})` requires `x-event-type`, maps it to a category (booking, order, cancelTicketRequest, customer, disruption, voyage, else `other`). `safeEqual` is a constant-time compare. Delivery is **unsigned and at-most-once** (2 s timeout), so the SDK offers no signature verification; callers keep a secret in the URL and reconcile via the API. |
+| Webhooks (`webhooks.ts`) | `parseWebhook({headers, body})` requires `x-event-type`, maps it to a category (booking, order, cancelTicketRequest, customer, disruption, voyage, else `other`). `safeEqual` is a constant-time compare. Delivery uses Standard Webhooks headers when the organization enables signing, waits 2 seconds, and retries up to 4 times. Verify the raw body; the SDK does not ship a verify helper. |
 | Utilities | `dates.ts` (Vietnam calendar day, fixed UTC+7), `text.ts` (`normalizeText`, `formatVnd`), `voyage-utils.ts` (`isVoyageBookable`, `voyageUnbookableReason`), `pagination.ts`. |
 
 ## 3. Request Lifecycle
@@ -455,7 +455,7 @@ flowchart LR
 | MCP HTTP | DNS-rebinding protection (Host/Origin), bearer token (≥16 chars) mandatory off-loopback, POST only, 1 MB body limit, stateless. Use TLS beyond a private network. | [section 6.3](#63-http-request-pipeline) |
 | Personal data | `get_booking` returns personal data; `list_bookings` returns brief rows without the passenger list; audit lines hold no personal data. Error `toJSON()` drops response bodies and URL queries. | `packages/mcp/src/tool-helpers.ts`, `packages/sdk/src/errors.ts` |
 | CSV export | Formula-injection guard on cell prefixes. | `packages/cli/src/output.ts` |
-| Webhooks | Delivered **unsigned** and **at most once**; there is no signature to verify. Put a secret token in the callback URL and reconcile periodically via the API. | `packages/sdk/src/webhooks.ts`, [README](../README.md) |
+| Webhooks | Standard Webhooks signing when the organization enables it (`webhook-id`, `webhook-timestamp`, `webhook-signature`). Up to 4 attempts; dedupe on `webhook-id`. Verify the raw body. | `packages/sdk/src/webhooks.ts`, [README](../README.md) |
 | Vulnerability reports | GitHub Security Advisories; see [SECURITY.md](../SECURITY.md). | `SECURITY.md` |
 
 ## 8. Environments

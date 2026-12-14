@@ -1,6 +1,6 @@
 {
   "name": "@ferryvn/sdk",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Official typed, zero-dependency TypeScript client for the FerryVN ferry-ticket partner API (Node.js, Bun, Deno, edge runtimes)",
   "license": "Apache-2.0",
   "author": "Ferry VN JSC <hi@ferry.vn> (https://ferry.vn)",
