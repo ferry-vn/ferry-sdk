@@ -1,17 +1,20 @@
 /**
  * Helpers for receiving FerryVN outbound webhooks.
  *
- * How the backend delivers them (verified in backend v3.2.16):
+ * Delivery (same policy on UAT and production):
  *  - `POST <your webhook_url>` with `Content-Type: application/json` and
- *    `x-event-type: <event>`; 2 s timeout, redirects refused.
- *  - **Not signed** (no secret, signature or timestamp header) and delivered
- *    **at most once** (no retries, no event id). Protect your endpoint with an
- *    unguessable secret in the URL (compare it with `safeEqual`) and/or an IP
- *    allow-list, answer within 2 s, and reconcile with polling
- *    (`bookings.list`, `disruptions.list({ updatedSince })`) for missed events.
- *  - The body is the raw entity re-read at dispatch time (no envelope), except
- *    disruption events which use `{ event, organization_id, occurred_at, data }`.
- *  - Webhooks are configured per organization in the FerryVN dashboard
+ *    `x-event-type: <event>`. The sender waits 2 seconds and refuses redirects.
+ *  - Signing is Standard Webhooks, per organization, and off until that
+ *    organization turns it on: `webhook-id`, `webhook-timestamp`,
+ *    `webhook-signature`. Verify the raw body. Do not put the secret in the URL.
+ *  - At most 4 attempts: the first, then again after 30 seconds, 5 minutes and
+ *    30 minutes. Deduplicate on `webhook-id`.
+ *  - Body shape depends on the event: `booking.*` is the booking itself;
+ *    `order.*` is `{ order, vat_invoice }`; `cancel_ticket_request.*` is
+ *    `{ cancel_ticket_request }`; `voyage.updated` is `{ id, data, oldData }`;
+ *    disruption events and `webhook.test` use
+ *    `{ event, organization_id, occurred_at, data }`. `webhook.test` is not retried.
+ *  - Configured per organization in the dashboard
  *    (Settings → Integrations → Webhooks: URL, triggers, optional condition).
  */
 import { FerryError } from './errors.js';
@@ -100,10 +103,21 @@ const CATEGORY_BY_EVENT = new Map<string, keyof typeof WEBHOOK_EVENTS>(
  * `body` may be the raw string/Buffer-decoded text or the already-parsed JSON.
  *
  * @example
- *   app.post('/ferry/webhook/:secret', express.json(), (req, res) => {
- *     if (!safeEqual(req.params.secret, process.env.FERRY_WEBHOOK_SECRET!)) return res.sendStatus(404);
- *     res.sendStatus(204); // answer fast: the backend waits 2 s at most
- *     const event = parseWebhook({ headers: req.headers, body: req.body });
+ *   import { createHmac } from 'node:crypto';
+ *   import { parseWebhook, safeEqual } from '@ferryvn/sdk';
+ *
+ *   app.post('/ferry/webhook', express.raw({ type: 'application/json' }), (req, res) => {
+ *     const raw = req.body.toString('utf8');
+ *     const id = req.header('webhook-id') ?? '';
+ *     const timestamp = req.header('webhook-timestamp') ?? '';
+ *     const expected = createHmac('sha256', process.env.FERRY_WEBHOOK_SECRET!)
+ *       .update(`${id}.${timestamp}.${raw}`)
+ *       .digest('base64');
+ *     const signature = req.header('webhook-signature') ?? '';
+ *     const ok = signature.split(' ').some((part) => safeEqual(part, `v1,${expected}`));
+ *     if (!ok) return res.sendStatus(401);
+ *     res.sendStatus(204); // answer within 2 s; later attempts reuse webhook-id
+ *     const event = parseWebhook({ headers: req.headers, body: raw });
  *     if (event.category === 'booking') queue.push(event.data.id);
  *   });
  */

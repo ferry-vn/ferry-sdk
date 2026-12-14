@@ -204,11 +204,6 @@ function applyPatches(doc: Json): Json {
     (op as Json)['x-ferry-sdk-patch'] = reason;
   };
 
-  const voyagePage = { $ref: `#/components/schemas/${cursorPage('VoyageWithAdditions')}` };
-  const genericReason =
-    'Controller passes the CursorInfinityPaginationResponse factory un-called (`type: CursorInfinityPaginationResponse<VoyageWithAdditions>`), so Swagger emitted an empty schema. Handler returns { data: VoyageWithAdditions[], next_cursor }.';
-  setOk('/api/v1/voyages/findAllRelateByLocationAndDate', 'get', voyagePage, genericReason);
-  setOk('/api/v1/voyages/findAllRelateByLocationAndDateRange', 'get', voyagePage, genericReason);
   setOk(
     '/api/v1/routes',
     'get',
@@ -236,12 +231,6 @@ function applyPatches(doc: Json): Json {
     { $ref: '#/components/schemas/Order' },
     'No response decorator; handler returns ordersService.findOne() → Order.',
   );
-  const vwa = schemas.VoyageWithAdditions;
-  if (vwa) {
-    vwa.required = ['voyage'];
-    vwa['x-ferry-sdk-patch'] =
-      '`additions` is @Exclude({ toPlainOnly: true }) in the domain class, so it is usually absent from responses.';
-  }
   return doc;
 }
 

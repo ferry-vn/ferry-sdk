@@ -1,6 +1,6 @@
 {
   "name": "ferry-sdk-monorepo",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
   "description": "Typed SDK, CLI and MCP server for the FerryVN ferry-ticket platform API",
   "license": "Apache-2.0",

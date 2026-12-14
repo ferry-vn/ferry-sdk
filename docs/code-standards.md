@@ -206,11 +206,11 @@ Vitest 5; tests in `packages/<pkg>/test/**/*.test.ts` with `describe`/`it` and p
 
 | Fact | Enforced by |
 |---|---|
-| No retries on POST/PATCH/DELETE; the API has no idempotency keys. | `http.ts`, `errors-retries-pagination.test.ts` |
+| POST/PATCH/DELETE are not retried; the API has no idempotency keys. | `http.ts`, `errors-retries-pagination.test.ts` |
 | `confirmToIssue` moves money and is never exposed over MCP. | `write-tools.ts` header, MCP guardrail test |
 | MCP writes are opt-in via `FERRY_MCP_ENABLE_WRITES=true` (exact string); over `--http` also `FERRY_MCP_HTTP_ALLOW_WRITES=true`. | `server.ts` (`writesFor`), `smoke-mcp.mjs` |
 | UAT is **not a sandbox**: issuing tickets there reaches real operators and real money. | README.md, CONTRIBUTING.md |
-| Webhooks are unsigned and delivered at most once (2-second timeout). | `webhooks.ts` |
+| Webhooks use Standard Webhooks headers when the organization enables signing, and are attempted up to 4 times (2-second wait). | `webhooks.ts` |
 | API keys are server-side secrets; the SDK refuses them in browsers without `dangerouslyAllowBrowser`. | `client.ts` |
 
 ## References

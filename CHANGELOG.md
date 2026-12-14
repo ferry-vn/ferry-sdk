@@ -4,10 +4,30 @@ All notable changes to this repository are documented here. Format: [Keep a Chan
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-14
+
+Regenerated from the current Ferry backend OpenAPI. Runtime behavior of the SDK client is unchanged. TypeScript `strict` projects may need extra `undefined` checks where a field became optional.
+
+### Added
+
+- Schemas now on the SDK surface: `AccountingFlows`, `BusinessErrorResponse`, `CancelOperatorCharge`, `CancelRefundBreakdown`, `CancelRefundBreakdownRule`, `CheckApplicableOrderPayloadDto`, `CreateSiteAttributionDto`, `FaqItem`, `HouseholdOrganizationInfoSetting`, `HttpErrorResponse`, `LocalizedText`, `LocationAdminChange`, `LocationAdminUnit`, `MediaItem`, `OperatorCancelPolicy`, `OperatorCancelPolicyRule`, `OperatorCancelPolicyTimeFrame`, `OperatorCheckinMinutes`, `OperatorLegal`, `OperatorLegalRegistry`, `OperatorPassengerType`, `OperatorPolicy`, `OperatorRouteOverrides`, `OperatorRouteScheduleSummary`, `OrganizationAccountingProviders`, `OrganizationAccountingSettings`, `OrganizationIntegrationLarkCustomBotItem`, `OrganizationIntegrationLarkCustomBotTrigger`, `Port`, `PortGeo`, `PortPier`, `ServiceErrorResponse`, `ValidationErrorResponse`, `VoyageVesselRef`, `WebhookEventType`.
+
+### Removed
+
+- `OrganizationIntegrationLarkItem` (replaced by the Lark custom-bot item and trigger schemas).
+
 ### Changed
 
-- Copyright holder is now Ferry VN JSC: `NOTICE` files, the packages' `author` field and the Claude Desktop bundle's author.
-- The README is rewritten for integrators (API keys, environments, what moves money, links to [docs.ferry.vn/developers](https://docs.ferry.vn/developers/)); the development scripts and the release process moved to `CONTRIBUTING.md`.
+- `CreateOrderDto.customer_id` is required. `CreateBookingDto.locale` and `Booking.locale` stay optional (`"vi"` | `"en"`). Omit `locale` and Ferry stores `vi`. The OpenAPI `default` keyword was removed so generated types do not require the field.
+- Now optional: `InputRules.required` and `InputRules.validation`, `PassengerInputs.passport_expired_at`, `Operator.configs`, `Operator.features` and `Operator.automation`, `Voyage.is_manual` and `Voyage.is_sold_out`, `CreateTicketDto.gender` and `CreateTicketDto.plate_number`, `Order.issue_ticket_error`, webhook/email/Zalo/Telegram `condition`, `OperatorRoute` harbor fees, and `total` on cursor pages. `next_cursor` is nullable.
+- `Operator.operator_code` is a free string (no enum). Webhook `triggers` are `WebhookEventType` (events the backend actually sends).
+- `CreateSiteAttributionDto` has optional `gbraid` and `wbraid`. A blank or malformed click id is omitted and does not reject the booking.
+- E-invoice provider enums include `XINVOICE_OPENAPI`.
+- Partner error responses are typed (`HttpErrorResponse`, `ServiceErrorResponse`, `ValidationErrorResponse`, `BusinessErrorResponse`). `confirmToIssue` documents 403, 422 and 429. `reservableCredit` is a JSON number. `CancelTicketRequest.process_status` includes `accept` only on nested organization rows in the description; the enum still lists it.
+- Webhook comments: Standard Webhooks signing when the organization enables it, up to 4 attempts, dedupe on `webhook-id`. No verify helper was added.
+- Voyage search and `VoyageWithAdditions.required` are no longer patched in `extract-openapi.ts`. The reservable-credit response patch was removed from `filter-openapi.ts`.
+- Copyright holder is Ferry VN JSC: `NOTICE` files, the packages' `author` field and the Claude Desktop bundle's author.
+- The README is written for integrators; development scripts and the release process live in `CONTRIBUTING.md`.
 
 ## [1.0.0] - 2026-10-19
 

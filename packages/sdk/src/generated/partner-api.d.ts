@@ -609,6 +609,18 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        AccountingFlows: {
+            /** @description Post withdrawal payables and disbursements */
+            cashOut: boolean;
+            /** @description Sync customer / service / unit dictionaries */
+            dictionaries: boolean;
+            /** @description Post receipts (cash / bank) */
+            receipts: boolean;
+            /** @description Post refund discounts */
+            refunds: boolean;
+            /** @description Post sales vouchers */
+            sales: boolean;
+        };
         AllowedOrgId: {
             /** @description The IDs of the child organization that can book seri tickets */
             id?: string;
@@ -618,9 +630,9 @@ export interface components {
         AppliedOrder: {
             /**
              * @description The ID of customer
-             * @example ABC
+             * @example 1001
              */
-            customer_id: string;
+            customer_id: number;
             /**
              * @description The ID of order
              * @example ABC
@@ -769,7 +781,7 @@ export interface components {
              */
             depart_order_id: string | null;
             /**
-             * @description The order status of the departure order. Primary used for filter purpose
+             * @description Denormalized copy of the departure order status, kept for filtering only; read the authoritative status from `depart_order.order_status`.
              * @enum {number|null}
              */
             depart_order_status: 0 | 2 | 4 | 6 | 8 | 10 | 14 | null;
@@ -796,6 +808,12 @@ export interface components {
              * @example 5f8d0c5b2b8b0a20b8f8f8f8
              */
             lead_id: string | null;
+            /**
+             * @description Language the customer used when booking; drives event-driven emails. Absent means `vi`.
+             * @example vi
+             * @enum {string}
+             */
+            locale?: "vi" | "en";
             /**
              * @description Free-text reason explaining why the booking was flagged for manual review. Set together with needs_manual_review by the migration script.
              * @example partial_refund_state
@@ -827,6 +845,12 @@ export interface components {
              */
             organization_id: string;
             /**
+             * @description Quick booking: `provisional` while at least one ticket has no passenger identity (no payment, no issue); `complete` otherwise. Set by the server; absent on older bookings means complete.
+             * @example complete
+             * @enum {string}
+             */
+            passenger_info_status?: "provisional" | "complete";
+            /**
              * Format: date-time
              * @description The time the booking will be expired if it is not paid.
              * @example 2024-01-01T12:00:00Z
@@ -843,8 +867,10 @@ export interface components {
              *         // Đã thanh toán (công nợ), đã thanh toán cho đơn hàng nhưng khách đang nợ tiền
              *         PaidWithDebt = 5,
              *         // Đã hoàn tiền
-             *         Refunded = 18,',
-             * @example 5f8d0c5b2b8b0a20b8f8f8f8
+             *         Refunded = 18,
+             *         // Đã hủy
+             *         Cancelled = 30,
+             * @example 1
              * @enum {number}
              */
             payment_status: 1 | 3 | 4 | 5 | 18 | 30;
@@ -871,7 +897,7 @@ export interface components {
              */
             return_order_id: string | null;
             /**
-             * @description The order status of the return order. Primary used for filter purpose
+             * @description Denormalized copy of the return order status, kept for filtering only; read the authoritative status from `return_order.order_status`.
              * @enum {number|null}
              */
             return_order_status: 0 | 2 | 4 | 6 | 8 | 10 | 14 | null;
@@ -888,6 +914,11 @@ export interface components {
              * @example 2024-01-01T12:00:00Z
              */
             return_ticket_issued_at: string;
+            /**
+             * @description Origin of the customer site the booking was made on; only stored when it is one of the organization sites. Mails link back to it.
+             * @example https://vetaucaotoc.net
+             */
+            site_origin?: string | null;
             /**
              * @description Total amount of cancelled tickets
              * @example 2
@@ -924,6 +955,101 @@ export interface components {
              * @example 2024-01-01T12:00:00Z
              */
             updatedAt: string;
+        };
+        BusinessErrorResponse: {
+            /** @description Domain error. Prefer `errorCode`/`errorLabel` (from `error-code-label.ts`) over `message`, which is free-form diagnostic text, often absent when a controller wraps the error in an HttpException. */
+            errors?: {
+                /** @example 120140 */
+                errorCode: number;
+                /** @example Booking ID invalid */
+                message?: string;
+                /** @example InternalErrorResponse */
+                name: string;
+            };
+            /**
+             * @description Request path.
+             * @example /api/v1/bookings/confirmToIssue/ABC123
+             */
+            path: string;
+            /**
+             * @description HTTP status the error was thrown with — 422 for domain validation, 429 for the 120140 retry cooldown.
+             * @example 422
+             */
+            status: number;
+            /**
+             * Format: date-time
+             * @description ISO-8601 timestamp of the error.
+             */
+            timestamp: string;
+            /**
+             * @description Vietnamese message safe to show to end customers, when known.
+             * @example Quá nhiều lần thử trong 1 phút. Đợi 60s rồi thử lại.
+             */
+            userMessage?: string;
+        };
+        CancelOperatorCharge: {
+            /**
+             * @description Expected operator cancel fee
+             * @example 80000
+             */
+            cancel_fee: number;
+            cancel_fee_rule: components["schemas"]["CancelRefundBreakdownRule"];
+            hours_before_departure: number | null;
+            next_cancel_fee_rule: components["schemas"]["CancelRefundBreakdownRule"] | null;
+            /** @description ISO time the operator fee jumps to the next frame */
+            next_change_at: string | null;
+            /**
+             * @description Sum of the root's net price of the cancelled tickets
+             * @example 400000
+             */
+            operator_price: number;
+            /** @description ISO time the charge was computed for */
+            reference_time: string;
+            /** @example 1 */
+            ticket_count: number;
+        };
+        CancelRefundBreakdown: {
+            cancel_fee: number;
+            /** @description null = old request without a snapshot */
+            cancel_fee_rule: components["schemas"]["CancelRefundBreakdownRule"] | null;
+            /** @description ticket_price + harbor_fee − discount */
+            cancelled_value: number;
+            /** @description ISO departure time; null when unparseable / old request */
+            departure_at: string | null;
+            /** @description Order discount allocated to the cancelled tickets */
+            discount: number;
+            /** @description Σ ticket.harbor_fee of cancelled tickets */
+            harbor_fee: number;
+            hours_before_departure: number | null;
+            max_refund: number;
+            /** @description Request was sent after the departure time */
+            post_departure: boolean;
+            /** @description ISO time */
+            reference_time: string | null;
+            service_fee: number;
+            /** @enum {string} */
+            service_fee_mode: "collected_upfront" | "held_from_child" | "not_charged";
+            suggested_refund: number;
+            /** @example 1 */
+            ticket_count: number;
+            /** @description Σ ticket.price of cancelled tickets */
+            ticket_price: number;
+        };
+        CancelRefundBreakdownRule: {
+            /**
+             * @description % (0-100) or VND per ticket; 0 when type is none
+             * @example 20
+             */
+            amount: number;
+            /** @description Lower bound: to_hours of the previous time frame (sorted ascending); null for the first frame */
+            from_hours: number | null;
+            /** @description Upper bound of the matched time frame; null when beyond every frame or the rule has none */
+            to_hours: number | null;
+            /**
+             * @example percentage
+             * @enum {string}
+             */
+            type: "percentage" | "flat" | "none";
         };
         CancelTicketRequest: {
             /**
@@ -984,10 +1110,11 @@ export interface components {
             /** @description Organization related to current organization */
             organization_related: components["schemas"]["CancelTicketRequestOrganizationRelated"][];
             /**
-             * @description Cancel ticket history process status
-             * @example process
+             * @description Top-level status only ever takes processing/reject/recall/refunded; `accept` only appears on `organization_related[].request_process_status`.
+             * @example processing
+             * @enum {string}
              */
-            process_status: string;
+            process_status: "processing" | "accept" | "reject" | "recall" | "refunded";
             /**
              * @description Recall message of organization
              * @example {Operator} do not accept to cancel this ticket
@@ -1006,6 +1133,8 @@ export interface components {
             updatedAt: string;
         };
         CancelTicketRequestOperatorRefund: {
+            /** @description Operator fee expected at the moment root accepted (root-only block). */
+            expected_charge?: components["schemas"]["CancelOperatorCharge"];
             /**
              * @description Operator has refunded
              * @example false
@@ -1080,6 +1209,8 @@ export interface components {
              * @example CD9Z6WDX
              */
             parent_org_id: string | null;
+            /** @description Refund breakdown snapshot taken when this organization accepted the request. Internal to the organization: never returned in list / detail responses, read it through GET :id/refund-breakdown. */
+            refund_breakdown?: components["schemas"]["CancelRefundBreakdown"];
             /**
              * @description Note of user who accepts refund amount about why they accept
              * @example Note of user
@@ -1096,6 +1227,11 @@ export interface components {
              * @enum {string}
              */
             request_process_status: "processing" | "accept" | "reject" | "recall" | "refunded";
+            /**
+             * @description Cancel service fee this organization actually received for this request through the holder ledger: from the customer at creation (organization_related[0], 0 when the order has no customer), or from the child organization when that child accepted. Absent on requests created before 2026-11-19.
+             * @example 5000
+             */
+            service_fee_received?: number;
             /**
              * @description The final cancel ticket fee for this order
              * @example 2000
@@ -1262,12 +1398,55 @@ export interface components {
         };
         CheckApplicableDto: {
             /** @description The order payload */
-            order_payload: components["schemas"]["CreateOrderDto"];
+            order_payload: components["schemas"]["CheckApplicableOrderPayloadDto"];
             /**
              * @description The voucher code
              * @example ABC
              */
             voucher_code: string;
+        };
+        CheckApplicableOrderPayloadDto: {
+            /**
+             * @description ID of the company associated with this order
+             * @example 65a601832e85b49237eea243
+             */
+            company_id?: string;
+            /**
+             * @description Email of the person who placed the order
+             * @example order@example.com
+             */
+            contact_email: string;
+            /**
+             * @description ID of the customer placing the order. Omit for a guest who has no customer yet.
+             * @example 1
+             */
+            customer_id?: number;
+            /** @description Order discount information */
+            discount?: components["schemas"]["CreateOrderDiscountDto"];
+            /**
+             * @description Name of the person who placed the order
+             * @example John Doe
+             */
+            orderer_name: string;
+            /**
+             * @description Social ID of the person who placed the order.
+             * @example 123456789
+             */
+            orderer_social_id?: string;
+            /**
+             * @description Phone number of the person who placed the order
+             * @example 0123456789
+             */
+            phone_number?: string;
+            /** @description List of tickets associated with the order */
+            tickets: components["schemas"]["CreateTicketDto"][];
+            /** @description List of vouchers associated with the order */
+            vouchers: components["schemas"]["AppliedVoucherDto"][];
+            /**
+             * @description ID of the voyage associated with this order
+             * @example 65efcd6417f7874ed9222911
+             */
+            voyage_id: string;
         };
         CompanyOrganizationInfoSetting: {
             /**
@@ -1320,9 +1499,14 @@ export interface components {
              * @example company
              * @enum {string}
              */
-            type: "individual" | "company" | "ota";
+            type: "individual" | "company" | "ota" | "household";
         };
         CreateBookingDto: {
+            /**
+             * @description Mã đơn vị quan hệ ngân sách (7 digits) when the buyer is a state-budget unit.
+             * @example 1234567
+             */
+            VAT_budget_code?: string;
             /**
              * @description Buyer name for VAT purposes.
              * @example John Doe
@@ -1371,6 +1555,11 @@ export interface components {
              */
             lead_id?: string;
             /**
+             * @description Language the customer used when booking; drives language of event-driven emails. Omit it and Ferry stores `vi`.
+             * @enum {string}
+             */
+            locale?: "vi" | "en";
+            /**
              * @description Name of the person who placed the order.
              * @example John Doe
              */
@@ -1380,6 +1569,12 @@ export interface components {
              * @example 123456789
              */
             orderer_social_id?: string;
+            /**
+             * @description Quick booking: `provisional` creates the booking with seats and contact only; every ticket must then have `is_provisional: true` and the booking cannot be paid or issued until the passengers are filled in. Absent = `full`. Accepted only on `POST /v1/internal/bookings` when the organization enabled `setting.bookings.quick_booking_enabled`.
+             * @example full
+             * @enum {string}
+             */
+            passenger_info_mode?: "full" | "provisional";
             /** @description Permate tracking data */
             permateTracking?: components["schemas"]["CreatePermateTrackingDto"];
             /**
@@ -1394,6 +1589,13 @@ export interface components {
             phone_number?: string;
             /** @description Details of the return order */
             return_order?: components["schemas"]["CreateOrderDto"];
+            /** @description B2C site + GA4 session the booking came from */
+            site_attribution?: components["schemas"]["CreateSiteAttributionDto"];
+            /**
+             * @description Origin of the customer site the booking is made on. Only stored when it matches one of the organization sites (customer sources); anything else is ignored.
+             * @example https://vetaucaotoc.net
+             */
+            site_origin?: string;
         };
         CreateCancelTicketRequestDto: {
             /**
@@ -1530,7 +1732,7 @@ export interface components {
              * @description ID of the customer associated with this order
              * @example 1
              */
-            customer_id?: number;
+            customer_id: number;
             /** @description Order discount information */
             discount?: components["schemas"]["CreateOrderDiscountDto"];
             /**
@@ -1575,6 +1777,37 @@ export interface components {
              */
             offer_id?: string;
         };
+        CreateSiteAttributionDto: {
+            /**
+             * @description GA4 client id from the `_ga` cookie.
+             * @example 1234567890.1730000000
+             */
+            ga_client_id?: string;
+            /**
+             * @description GA4 session id from the `_ga_<stream>` cookie.
+             * @example 1730000000
+             */
+            ga_session_id?: string;
+            /** @description Google Ads iOS app click id (gbraid). A blank or malformed value is omitted; it does not reject the booking. */
+            gbraid?: string;
+            /** @description Google Ads click id. A blank or malformed value is omitted; it does not reject the booking. */
+            gclid?: string;
+            /**
+             * @description Domain of the B2C site that created the booking.
+             * @example vetaucaotoc.net
+             */
+            site_key?: string;
+            /** @example con-dao-q4 */
+            utm_campaign?: string;
+            utm_content?: string;
+            /** @example cpc */
+            utm_medium?: string;
+            /** @example google */
+            utm_source?: string;
+            utm_term?: string;
+            /** @description Google Ads web-to-app click id (wbraid). A blank or malformed value is omitted; it does not reject the booking. */
+            wbraid?: string;
+        };
         CreateTicketDto: {
             /**
              * @description Date of birth of the passenger in YYYY-MM-DD format
@@ -1591,9 +1824,9 @@ export interface components {
              * @example 1
              * @enum {number}
              */
-            gender: 1 | 0;
+            gender?: 1 | 0;
             /**
-             * @description Home town of the passenger
+             * @description Home town of the passenger. Required for API keys (passenger_info_mode defaults to full), regardless of the operator's passenger_inputs.
              * @example Can Tho
              */
             home_town: string;
@@ -1602,6 +1835,11 @@ export interface components {
              * @example false
              */
             is_child: boolean;
+            /**
+             * @description Quick booking: the passenger identity of this ticket is filled in later. Identity fields may be blank and are stored blank. Only accepted by `POST /v1/internal/bookings` with `passenger_info_mode: provisional`.
+             * @example false
+             */
+            is_provisional?: boolean;
             /**
              * @description Indicates if the ticket is a serial ticket.
              * @example false
@@ -1618,7 +1856,7 @@ export interface components {
              */
             name: string;
             /**
-             * @description Nationality code of the passenger **in the operator’s own code list**, not an ISO country code. Take `national_id` from `GET /api/v1/operators/nationals/{operatorId}` for the operator of the voyage; codes differ per operator (Phu Quoc Express: Vietnam = `1`). A code the operator does not know makes ticket issuance fail.
+             * @description Nationality code of the passenger **in the operator’s own code list**, not an ISO country code. Take `national_id` from `GET /api/v1/operators/nationals/{operatorId}` for the operator of the voyage; codes differ per operator (Phu Quoc Express: Vietnam = `1`). A code the operator does not know makes ticket issuance fail. Required for API keys (passenger_info_mode defaults to full), regardless of the operator's passenger_inputs.
              * @example 1
              */
             national_id: string;
@@ -1636,7 +1874,7 @@ export interface components {
              * @description Plate number of the passenger. Set null if empty
              * @example 30F-25658
              */
-            plate_number: string;
+            plate_number?: string;
             /**
              * @description Position ID of the seat. Get from boat layout data
              * @example 1000
@@ -1658,7 +1896,7 @@ export interface components {
              */
             seat_type_code: string;
             /**
-             * @description The passenger's citizen identity number (if Vietnamese), or Passport number (foreigner)
+             * @description The passenger's citizen identity number (if Vietnamese), or Passport number (foreigner). Required for API keys (passenger_info_mode defaults to full), regardless of the operator's passenger_inputs.
              * @example 0123456789
              */
             social_id: string;
@@ -1686,44 +1924,44 @@ export interface components {
         CursorInfinityPaginationBookingResponseDto: {
             data: components["schemas"]["Booking"][];
             /** @example 66b57bjj5ef8ashc71ca30jsv9c */
-            next_cursor: string;
+            next_cursor: string | null;
             /** @example 50 */
-            total: number | null;
+            total?: number | null;
         };
         CursorInfinityPaginationCancelTicketRequestResponseDto: {
             data: components["schemas"]["CancelTicketRequest"][];
             /** @example 66b57bjj5ef8ashc71ca30jsv9c */
-            next_cursor: string;
+            next_cursor: string | null;
             /** @example 50 */
-            total: number | null;
+            total?: number | null;
         };
         CursorInfinityPaginationCensoredBookingForParentOrgResponseDto: {
             data: components["schemas"]["CensoredBookingForParentOrg"][];
             /** @example 66b57bjj5ef8ashc71ca30jsv9c */
-            next_cursor: string;
+            next_cursor: string | null;
             /** @example 50 */
-            total: number | null;
+            total?: number | null;
         };
         CursorInfinityPaginationCustomerResponseDto: {
             data: components["schemas"]["Customer"][];
             /** @example 66b57bjj5ef8ashc71ca30jsv9c */
-            next_cursor: string;
+            next_cursor: string | null;
             /** @example 50 */
-            total: number | null;
+            total?: number | null;
         };
         CursorInfinityPaginationDebtLedgerResponseDto: {
             data: components["schemas"]["DebtLedger"][];
             /** @example 66b57bjj5ef8ashc71ca30jsv9c */
-            next_cursor: string;
+            next_cursor: string | null;
             /** @example 50 */
-            total: number | null;
+            total?: number | null;
         };
         CursorInfinityPaginationOrderResponseDto: {
             data: components["schemas"]["Order"][];
             /** @example 66b57bjj5ef8ashc71ca30jsv9c */
-            next_cursor: string;
+            next_cursor: string | null;
             /** @example 50 */
-            total: number | null;
+            total?: number | null;
         };
         CursorInfinityPaginationRouteResponseDto: {
             data: components["schemas"]["Route"][];
@@ -1734,21 +1972,22 @@ export interface components {
         CursorInfinityPaginationTransactionResponseDto: {
             data: components["schemas"]["Transaction"][];
             /** @example 66b57bjj5ef8ashc71ca30jsv9c */
-            next_cursor: string;
+            next_cursor: string | null;
             /** @example 50 */
-            total: number | null;
+            total?: number | null;
         };
         CursorInfinityPaginationVoucherResponseDto: {
             data: components["schemas"]["Voucher"][];
             /** @example 66b57bjj5ef8ashc71ca30jsv9c */
-            next_cursor: string;
+            next_cursor: string | null;
             /** @example 50 */
-            total: number | null;
+            total?: number | null;
         };
         CursorInfinityPaginationVoyageWithAdditionsResponseDto: {
             data: components["schemas"]["VoyageWithAdditions"][];
             /** @example 66b57bjj5ef8ashc71ca30jsv9c */
             next_cursor: string | null;
+            /** @example 50 */
             total?: number | null;
         };
         Customer: {
@@ -2027,7 +2266,7 @@ export interface components {
              * @example ME_INVOICE
              * @enum {string}
              */
-            provider: "ME_INVOICE" | "NONE";
+            provider: "ME_INVOICE" | "ME_INVOICE_OPENAPI" | "XINVOICE_OPENAPI" | "NONE";
             /**
              * @description The ID of invoice on provider system
              * @example ABC
@@ -2043,7 +2282,13 @@ export interface components {
              * @example PENDING
              * @enum {string}
              */
-            status: "PENDING" | "ISSUED" | "FAILED" | "CANCELED";
+            status: "PENDING" | "PUBLISHING" | "UNKNOWN" | "ISSUED" | "FAILED" | "REPLACED" | "CANCELED";
+        };
+        FaqItem: {
+            answer_md: components["schemas"]["LocalizedText"];
+            question: components["schemas"]["LocalizedText"];
+            /** @default 0 */
+            sort: number;
         };
         FileDto: {
             /** @description File id */
@@ -2259,6 +2504,86 @@ export interface components {
             /** @description The name of the child organization (for display purposes) */
             name?: string;
         };
+        HouseholdOrganizationInfoSetting: {
+            /**
+             * @description The address of the organization
+             * @example 1234 Main Street, Springfield, IL 62701
+             */
+            address?: string;
+            /**
+             * @description The description of the organization
+             * @example ACME Corporation is a company that specializes in making widgets.
+             */
+            description?: string;
+            /**
+             * @description The email to receive VAT invoice from parent org
+             * @example email@example.com
+             */
+            email_receive_VAT_from_parent?: string;
+            /**
+             * @description The full name of the organization
+             * @example ACME Corporation
+             */
+            full_name: string;
+            /**
+             * @description The phone number of the organization
+             * @example 123456789
+             */
+            hotline?: string;
+            /**
+             * @description The email address of the organization
+             * @example example@ACME.com
+             */
+            org_email?: string;
+            /**
+             * @description The phone number to receive VAT invoice from parent org
+             * @example 123456789
+             */
+            phone_receive_VAT_from_parent?: string;
+            /**
+             * @description The short name of the organization
+             * @example ACME
+             */
+            short_name?: string;
+            /**
+             * @description The tax number (MST) of the household business: 10 or 12 digits. Required if the organization type is HOUSEHOLD
+             * @example 079201012345
+             */
+            tax_number: string;
+            /**
+             * @description The type of the organization
+             * @example company
+             * @enum {string}
+             */
+            type: "individual" | "company" | "ota" | "household";
+        };
+        HttpErrorResponse: {
+            /**
+             * @description Nest's short error name, e.g. 'Unauthorized', 'Access denied'.
+             * @example Not Found
+             */
+            error?: string;
+            /**
+             * @description Nest's message: a single string or a list of strings.
+             * @example Not Found
+             */
+            message: string | string[];
+            /**
+             * @description Request path (redacted where it carries sensitive ids).
+             * @example /api/v1/bookings
+             */
+            path: string;
+            /**
+             * @description HTTP status code.
+             * @example 404
+             */
+            statusCode: number;
+            /**
+             * Format: date-time
+             * @description ISO-8601 timestamp of the error.
+             */
+            timestamp: string;
+        };
         IndividualOrganizationInfoSetting: {
             /**
              * @description The address of the organization
@@ -2310,7 +2635,7 @@ export interface components {
              * @example company
              * @enum {string}
              */
-            type: "individual" | "company" | "ota";
+            type: "individual" | "company" | "ota" | "household";
         };
         InputRules: {
             /**
@@ -2319,12 +2644,18 @@ export interface components {
              */
             enable: boolean;
             /**
-             * @description Indicates if the field is required.
+             * @description Indicates if the field is required. Absent means Ferry does not check beyond `CreateTicketDto`.
              * @example false
              */
-            required: boolean;
+            required?: boolean;
             /** @description Validation rules for the input field. */
-            validation: components["schemas"]["BaseValidation"];
+            validation?: components["schemas"]["BaseValidation"];
+        };
+        LocalizedText: {
+            /** @example Phu Quoc */
+            en?: string;
+            /** @example Phú Quốc */
+            vi: string;
         };
         Location: {
             /**
@@ -2332,11 +2663,30 @@ export interface components {
              * @example HCM
              */
             abbreviation: string;
+            admin_change?: components["schemas"]["LocationAdminChange"];
+            admin_current?: components["schemas"]["LocationAdminUnit"];
+            admin_previous?: components["schemas"]["LocationAdminUnit"];
+            /**
+             * @example [
+             *       "Dao Ngoc",
+             *       "Phu Quoc"
+             *     ]
+             */
+            aliases?: string[];
+            body_md?: components["schemas"]["LocalizedText"];
+            /**
+             * @default VN
+             * @example VN
+             */
+            country: string;
+            cover_image?: components["schemas"]["MediaItem"] | null;
             /**
              * @description Indicates if the location is disabled.
              * @example false
              */
             disable: boolean;
+            faq?: components["schemas"]["FaqItem"][];
+            gallery?: components["schemas"]["MediaItem"][];
             /**
              * @description Unique identifier for the location.
              * @example location_12345
@@ -2347,6 +2697,10 @@ export interface components {
              * @example true
              */
             is_root: boolean;
+            /** @enum {string} */
+            kind?: "island" | "archipelago" | "special-zone" | "coastal-city" | "city" | "municipality" | "ward" | "estuary";
+            /** Format: date-time */
+            last_verified_at?: string | null;
             /**
              * @description Latitude of the location.
              * @example 10.762622
@@ -2362,11 +2716,48 @@ export interface components {
              * @example 106.660172
              */
             longitude: number;
+            name_i18n?: components["schemas"]["LocalizedText"];
             /**
              * @description Parent location identifier, can be null if it’s a root location.
              * @example parent_location_54321
              */
             parent_id: string | null;
+            /** @example phu-quoc */
+            slug?: string;
+            /** @example 0 */
+            sort_order?: number;
+            /** @enum {string} */
+            status?: "active" | "suspended" | "reserve" | "new-launch" | "deprecated";
+            summary?: components["schemas"]["LocalizedText"];
+        };
+        LocationAdminChange: {
+            /** @example Nghị quyết 1654/NQ-UBTVQH15 */
+            decree?: string;
+            /** @example 2025-07-01 */
+            effective_date?: string;
+        };
+        LocationAdminUnit: {
+            /** @example An Giang */
+            province?: string;
+            /** @example Đặc khu Phú Quốc */
+            unit?: string;
+        };
+        MediaItem: {
+            alt: components["schemas"]["LocalizedText"];
+            credit?: string | null;
+            /** @default [] */
+            flags: string[];
+            height?: number | null;
+            library_ref?: string | null;
+            /** @example catalog/vessels/superdong-viii/ngoai-that-01.jpg */
+            path: string;
+            sha256?: string | null;
+            shot?: string | null;
+            /** @default 0 */
+            sort: number;
+            source?: string | null;
+            source_page?: string | null;
+            width?: number | null;
         };
         NoAuthBookingDto: {
             /**
@@ -2456,7 +2847,7 @@ export interface components {
              * @example company
              * @enum {string}
              */
-            type: "individual" | "company" | "ota";
+            type: "individual" | "company" | "ota" | "household";
         };
         OnePayPaymentSetting: {
             /** @description Access code provided by OnePay */
@@ -2483,12 +2874,17 @@ export interface components {
             request_url?: string;
         };
         Operator: {
-            /** @description The configuration for the operator automation. */
-            automation: components["schemas"]["OperatorAutomation"];
+            aliases?: string[];
+            /** @description The configuration for the operator automation. Only returned for the root org (root org). */
+            automation?: components["schemas"]["OperatorAutomation"];
+            body_md?: components["schemas"]["LocalizedText"];
+            cancel_policy?: components["schemas"]["OperatorCancelPolicy"] | null;
             /** @description Additional configurations for the operator. */
-            configs: components["schemas"]["OperatorConfigs"];
+            configs?: components["schemas"]["OperatorConfigs"];
+            display_name?: components["schemas"]["LocalizedText"];
             /** @description The special features of the operator. */
-            features: components["schemas"]["OperatorFeatures"];
+            features?: components["schemas"]["OperatorFeatures"];
+            gallery?: components["schemas"]["MediaItem"][];
             /**
              * @description Unique identifier for the operator.
              * @example operator_12345
@@ -2499,12 +2895,16 @@ export interface components {
              * @example true
              */
             is_enabled: boolean;
+            /** Format: date-time */
+            last_verified_at?: string | null;
+            legal?: components["schemas"]["OperatorLegal"] | null;
+            logo_mark?: components["schemas"]["MediaItem"] | null;
+            logo_white?: components["schemas"]["MediaItem"] | null;
             /**
-             * @description Code for the operator, represented by an enum value.
-             * @example phuquocexpress
-             * @enum {string}
+             * @description Free-form operator code (not a closed enum); e.g. `superdong`, or a manual adapter code such as `superdong-manual`.
+             * @example superdong
              */
-            operator_code: "phuquocexpress" | "mailinhexpress" | "hoabinhship" | "greenlines" | "superdong" | "lightning68" | "phuquyexpress" | "cangsaky" | "binhanhatien" | "thanhthoi" | "hangchautourist" | "chankhaluxury" | "saigonwatergo" | "unknown";
+            operator_code: string;
             /**
              * @description Logo of the operator, can be null.
              * @example https://example.com/operator-logo.png
@@ -2515,6 +2915,19 @@ export interface components {
              * @example Super Ferry Co.
              */
             operator_name: string;
+            /** @enum {string} */
+            operator_type?: "tau-cao-toc" | "pha-ro-ro" | "tau-song";
+            passenger_types?: components["schemas"]["OperatorPassengerType"][];
+            policy?: components["schemas"]["OperatorPolicy"];
+            policy_md?: components["schemas"]["LocalizedText"];
+            /**
+             * @description Unique kebab-case catalog slug (immutable once set).
+             * @example phu-quoc-express
+             */
+            slug?: string;
+            /** @enum {string} */
+            status?: "active" | "suspended" | "reserve" | "new-launch" | "deprecated";
+            summary?: components["schemas"]["LocalizedText"];
         };
         OperatorAutomation: {
             /** @description Indicates if the operator has boat layouts automation. */
@@ -2525,6 +2938,37 @@ export interface components {
             issue_ticket: boolean;
             /** @description Indicates if the operator has voyages automation. */
             voyages: boolean;
+        };
+        OperatorCancelPolicy: {
+            rules: components["schemas"]["OperatorCancelPolicyRule"][];
+        };
+        OperatorCancelPolicyRule: {
+            /** @example 10000 */
+            cancel_service_fee: number;
+            /** @example 2 */
+            max_tickets: number;
+            /** @example 1 */
+            min_tickets: number;
+            time_frames: components["schemas"]["OperatorCancelPolicyTimeFrame"][];
+        };
+        OperatorCancelPolicyTimeFrame: {
+            /** @example null */
+            from_hours: number | null;
+            /** @example 30 */
+            refund_decrease_amount: number;
+            /**
+             * @example percentage
+             * @enum {string}
+             */
+            refund_decrease_type: "flat" | "percentage";
+            /** @example 24 */
+            to_hours: number;
+        };
+        OperatorCheckinMinutes: {
+            /** @example 60 */
+            max?: number | null;
+            /** @example 30 */
+            min?: number | null;
         };
         OperatorConfigs: {
             /**
@@ -2563,6 +3007,29 @@ export interface components {
              */
             seri_ticket: boolean;
         };
+        OperatorLegal: {
+            registry?: components["schemas"]["OperatorLegalRegistry"] | null;
+            /** @example 1702102483 */
+            tax_id: string;
+        };
+        OperatorLegalRegistry: {
+            /** @example NNT đang hoạt động */
+            active_status?: string;
+            /** @example Số 16 đường 30/4, phường Dương Đông, TP. Phú Quốc, Kiên Giang */
+            address?: string;
+            /** @example Vận tải hành khách */
+            business_type?: string;
+            /** @example CÔNG TY CỔ PHẦN TÀU CAO TỐC PHÚ QUỐC */
+            company_name: string;
+            /** Format: date-time */
+            founded_date?: string | null;
+            /** Format: date-time */
+            looked_up_at: string;
+            /** @example NGUYỄN VĂN A */
+            representative?: string;
+            /** @example PHU QUOC EXPRESS */
+            short_name?: string;
+        };
         OperatorNational: {
             /**
              * @description Abbreviation for the operator’s nationality.
@@ -2585,7 +3052,36 @@ export interface components {
              */
             national_id: string | number;
         };
+        OperatorPassengerType: {
+            /** @example true */
+            age_by_departure_date: boolean;
+            label: components["schemas"]["LocalizedText"];
+            /** @example 59 */
+            max_age?: number | null;
+            /** @example 12 */
+            min_age?: number | null;
+            /**
+             * @example any
+             * @enum {string}
+             */
+            nationality: "vn" | "foreign" | "any";
+            /** @example false */
+            requires_birth_document: boolean;
+            /** @example 1 */
+            ticket_type_id: number;
+        };
+        OperatorPolicy: {
+            checkin_minutes?: components["schemas"]["OperatorCheckinMinutes"];
+            /** @example 15 */
+            luggage_free_kg?: number | null;
+            required_documents?: components["schemas"]["LocalizedText"][];
+        };
         OperatorRoute: {
+            /** @enum {string} */
+            booking_mode?: "api" | "manual" | "disabled";
+            carries_car?: boolean | null;
+            carries_motorbike?: boolean | null;
+            checkin_minutes?: number | null;
             /**
              * @description Departure address for the route.
              * @example 123 Main St, Departure City
@@ -2600,7 +3096,7 @@ export interface components {
              * @description Harbor fee of the departure. Unit: VND
              * @example 10000
              */
-            departure_harbor_fee: number;
+            departure_harbor_fee?: number | null;
             /**
              * @description Latitude of the departure point.
              * @example 10.045162
@@ -2611,6 +3107,9 @@ export interface components {
              * @example 104.013779
              */
             departure_lng: number | null;
+            departure_pier?: string | null;
+            departure_port?: components["schemas"]["Port"] | null;
+            departure_port_id?: string | null;
             /**
              * @description Destination address for the route.
              * @example 456 Destination Ave, Destination City
@@ -2625,7 +3124,7 @@ export interface components {
              * @description Harbor fee of the destination. Unit: VND
              * @example 10000
              */
-            destination_harbor_fee: number;
+            destination_harbor_fee?: number | null;
             /**
              * @description Latitude of the destination point.
              * @example 10.2183
@@ -2636,16 +3135,26 @@ export interface components {
              * @example 103.9647
              */
             destination_lng: number | null;
+            destination_pier?: string | null;
+            destination_port?: components["schemas"]["Port"] | null;
+            destination_port_id?: string | null;
+            /** @example 90 */
+            duration_min?: number | null;
             /**
              * @description Estimated travel time in the format: "1m", "30m", "1h", etc.
              * @example 1h30m
              */
             estimate_travel_time: string;
+            fare_excludes?: components["schemas"]["LocalizedText"][];
+            fare_includes?: components["schemas"]["LocalizedText"][];
+            from_price_vnd?: number | null;
             /**
              * @description Total harbor fee associated with the route. Unit: VND
              * @example 10000
              */
-            harbor_fee: number;
+            harbor_fee: number | null;
+            meeting_point?: components["schemas"]["LocalizedText"];
+            notes_md?: components["schemas"]["LocalizedText"];
             /** @description Details of the operator. Can be null if not available. */
             operator: components["schemas"]["Operator"] | null;
             /**
@@ -2653,6 +3162,12 @@ export interface components {
              * @example operator_12345
              */
             operator_id: string;
+            /** @description Stored legacy values before derivation from linked ports. */
+            overrides?: components["schemas"]["OperatorRouteOverrides"];
+            /** Format: date-time */
+            price_valid_from?: string | null;
+            /** Format: date-time */
+            price_valid_to?: string | null;
             /**
              * @description Code associated with the route for the operator.
              * @example OPRT-ROUTE-001
@@ -2663,6 +3178,50 @@ export interface components {
              * @example route_54321
              */
             route_id: string;
+            schedule_summary?: components["schemas"]["OperatorRouteScheduleSummary"][];
+            /** @enum {string} */
+            status?: "active" | "suspended" | "reserve" | "new-launch" | "deprecated";
+            /** Format: date-time */
+            suspended_until?: string | null;
+            vehicle_note?: components["schemas"]["LocalizedText"];
+            vessel_ids?: string[];
+        };
+        OperatorRouteOverrides: {
+            departure_address?: string | null;
+            departure_address_url?: string | null;
+            departure_harbor_fee?: number | null;
+            departure_lat?: number | null;
+            departure_lng?: number | null;
+            destination_address?: string | null;
+            destination_address_url?: string | null;
+            destination_harbor_fee?: number | null;
+            destination_lat?: number | null;
+            destination_lng?: number | null;
+            harbor_fee?: number | null;
+        };
+        OperatorRouteScheduleSummary: {
+            /**
+             * @example [
+             *       "mon",
+             *       "tue",
+             *       "wed",
+             *       "thu",
+             *       "fri"
+             *     ]
+             */
+            days_of_week: string[];
+            /** @example 07:30 */
+            departs_at: string;
+            /**
+             * @example outbound
+             * @enum {string}
+             */
+            direction: "outbound" | "inbound";
+            note?: components["schemas"]["LocalizedText"];
+            /** Format: date-time */
+            valid_from?: string | null;
+            /** Format: date-time */
+            valid_to?: string | null;
         };
         Order: {
             /**
@@ -2717,10 +3276,10 @@ export interface components {
              */
             is_manual: boolean;
             /**
-             * @description Error message when issuing ticket
-             * @example The ticket has been issued
+             * @description JSON string `{errorCode:number, errorLabel:string, message:string}`. Key off `errorCode`/`errorLabel`; `message` is free-form diagnostic text, unstable and not for display to customers.
+             * @example {"errorCode":110205,"errorLabel":"Operator.order.UnavailableSeats","message":""}
              */
-            issue_ticket_error: string;
+            issue_ticket_error?: string | null;
             /**
              * @description User ID of user that issued this order
              * @example 65a5f8b1482a56f38dba24fd
@@ -2751,6 +3310,8 @@ export interface components {
              *         Draft = 0,
              *         // Đã gửi yêu cầu đặt vé, chờ thanh toán
              *         Requested = 2,
+             *         // Đã thanh toán, chờ NCMK đặt vé
+             *         WaitForIssue = 4,
              *         // Xuất vé lỗi
              *         ExportError = 6,
              *         // Chưa thanh toán do quá hạn thanh toán hoặc tàu đã chạy..
@@ -2758,7 +3319,7 @@ export interface components {
              *         // Đã đặt vé
              *         Booked = 10,
              *         // Đã hủy đơn
-             *         Cancelled = 12,
+             *         Cancelled = 14,
              * @example 2
              * @enum {number}
              */
@@ -2786,11 +3347,11 @@ export interface components {
              *           PayNotEnough = 3,
              *           // Đã thanh toán, chờ đặt vé
              *           Paid = 4,
-             *           // Đã thanh toán (công nợ), đã thanh toán cho đơn hàng nhưng khách đang nợ tiền
-             *           PaidWithDebt = 5,
              *           // Đã hoàn tiền
-             *           Refunded = 18,',
-             * @example 5f8d0c5b2b8b0a20b8f8f8f8
+             *           Refunded = 18,
+             *           // Đã hủy
+             *           Cancelled = 30,
+             * @example 1
              * @enum {number}
              */
             payment_status: 1 | 3 | 4 | 18 | 30;
@@ -2983,6 +3544,28 @@ export interface components {
              */
             upward_balance: number;
         };
+        OrganizationAccountingProviders: Record<string, never>;
+        OrganizationAccountingSettings: {
+            /**
+             * @example NONE
+             * @enum {string}
+             */
+            activeProvider: "MISA_AMIS" | "NONE";
+            flows: components["schemas"]["AccountingFlows"];
+            providers: components["schemas"]["OrganizationAccountingProviders"];
+            /**
+             * @description Orgs of the same legal entity (books). Movements between them are never posted
+             * @example [
+             *       "ABC"
+             *     ]
+             */
+            sameEntityOrgIds: string[];
+            /**
+             * Format: date-time
+             * @description Events before this instant are ignored
+             */
+            syncFrom?: string;
+        };
         OrganizationAppearanceSetting: {
             /**
              * @description All Colors of the organization
@@ -3044,6 +3627,11 @@ export interface components {
              * @example 24
              */
             payment_expire_in: number;
+            /**
+             * @description Quick booking: customers may create an order with contact details and seats only, and fill in passenger identity later (no payment or issue before that). Default off. Also governs the silent sign-up used by quick booking.
+             * @example false
+             */
+            quick_booking_enabled?: boolean;
         };
         OrganizationCancelTicketRule: {
             /**
@@ -3080,9 +3668,14 @@ export interface components {
              *         "operator_code": "superdong",
              *         "time_frames": [
              *           {
+             *             "refund_decrease_amount": 100,
+             *             "refund_decrease_type": "percentage",
+             *             "to_hours": 23
+             *           },
+             *           {
              *             "refund_decrease_amount": 30,
              *             "refund_decrease_type": "percentage",
-             *             "to_hours": 24
+             *             "to_hours": 8760
              *           }
              *         ]
              *       }
@@ -3167,7 +3760,13 @@ export interface components {
              * @example me_invoice
              * @enum {string}
              */
-            activeProvider: "ME_INVOICE" | "NONE";
+            activeProvider: "ME_INVOICE" | "ME_INVOICE_OPENAPI" | "XINVOICE_OPENAPI" | "NONE";
+            /**
+             * @description Issue an adjustment (decrease) invoice automatically when a ticket refund completes. Only applies to invoices issued through ME_INVOICE_OPENAPI.
+             * @default false
+             * @example false
+             */
+            adjustOnRefund: boolean;
             /**
              * @description List of child organization to be excluded from issuing B2B invoice.
              * @example [
@@ -3210,87 +3809,13 @@ export interface components {
              *       "value": "1"
              *     }
              */
-            condition: Record<string, never>;
+            condition?: Record<string, never>;
             /** @description The email address of receivers */
             receivers: components["schemas"]["OrganizationIntegrationEmailItemReceiver"];
             /** @description The picked email templates */
             templates: string[];
             /** @description The events that will be triggered */
-            triggers: ({
-                CHILD_ORGANIZATION_CREATED: "child-organization.created";
-                ORGANIZATION_CREATED: "organization.created";
-                ORGANIZATION_DISABLED: "organization.disabled";
-                ORGANIZATION_ENABLED: "organization.enabled";
-                ORGANIZATION_UPDATED: "organization.updated";
-            } | {
-                CANCELED_PAYMENT: "booking.canceled_payment";
-                CANCEL_ORDER: "booking.cancelOrder";
-                CREATED: "booking.created";
-                HOLD_PAYMENT: "booking.hold_payment";
-                ISSUED_TICKET: "booking.issuedTicket";
-                ISSUED_TICKET_ERROR: "booking.issuedTicketError";
-                UPDATED: "booking.updated";
-            } | {
-                CUSTOMER_CREATED: "customer.created";
-                CUSTOMER_DELETED: "customer.deleted";
-                CUSTOMER_UPDATED: "customer.updated";
-            } | {
-                USER_CREATED: "user.created";
-                USER_CREATED_WITH_PROFILE: "user.created-with-profile";
-                USER_DELETE: "user.deleted";
-                USER_UPDATED: "user.updated";
-            } | {
-                COMPANY_CREATED: "company.created";
-                COMPANY_DELETED: "company.deleted";
-                COMPANY_UPDATED: "company.updated";
-            } | {
-                LEAD_CREATED: "lead.created";
-                LEAD_DELETED: "lead.deleted";
-                LEAD_UPDATED: "lead.updated";
-            } | {
-                API_KEY_CREATED: "apiKey.created";
-                API_KEY_DELETED: "apiKey.deleted";
-                API_KEY_UPDATED: "apiKey.updated";
-            } | {
-                HAS_ORDER_VOYAGE_DISABLED: "voyage.has-order-voyage-disabled";
-                VOYAGE_CREATED: "voyage.created";
-                VOYAGE_CREATED_MANUALLY: "voyage.created.manually";
-                VOYAGE_DISABLED: "voyage.disabled";
-                VOYAGE_UPDATED: "voyage.updated";
-            } | {
-                CANCELED: "order.canceled";
-                CANCELLED_TICKET: "order.cancelTicket";
-                CHILD_ORG_ISSUED_TICKET: "order.childOrgIssuedTicket";
-                CHILD_ORG_ISSUED_TICKET_ERROR: "order.childOrgIssuedTicketError";
-                CREATED: "order.created";
-                FORCED_CANCELED: "order.forcedCanceled";
-                ISSUED_TICKET: "order.issuedTicket";
-                NEW_MANUAL_ISSUE_ORDER: "order.newManualIssueOrder";
-                UPDATED: "order.updated";
-            } | {
-                ACCEPTED: "cancel_ticket_request.accepted";
-                ACCEPTED_REFUNDED: "cancel_ticket_request.accepted_refunded";
-                CHILD_ORG_CREATED: "cancel_ticket_request.child_org_created";
-                CREATED: "cancel_ticket_request.created";
-                RECALLED: "cancel_ticket_request.recalled";
-                REFUNDED: "cancel_ticket_request.refunded";
-                REJECTED: "cancel_ticket_request.rejected";
-                RELEASE_TICKET: "cancel_ticket_request.release_ticket";
-                UPDATED: "cancel_ticket_request.updated";
-            } | {
-                WATCHLIST_TARGET_REACHED: "ticketWatchlist.targetReached";
-            } | {
-                CANCELED: "invoice.canceled";
-                CREATED: "invoice.created";
-                FAILED: "invoice.failed";
-                ORPHAN_RECONCILE_ALERT: "invoice.orphanReconcileAlert";
-                PUBLISHED: "invoice.published";
-                UPDATED: "invoice.updated";
-            } | {
-                CLOSED: "disruption.closed";
-                CREATED: "disruption.created";
-                UPDATED: "disruption.updated";
-            })[];
+            triggers: ("organization.created" | "organization.updated" | "organization.disabled" | "organization.enabled" | "child-organization.created" | "booking.created" | "booking.updated" | "booking.issuedTicket" | "booking.cancelOrder" | "booking.issuedTicketError" | "booking.hold_payment" | "booking.canceled_payment" | "booking.passengerInfoCompleted" | "booking.provisionalPaymentKept" | "customer.created" | "customer.updated" | "customer.deleted" | "user.created" | "user.updated" | "user.deleted" | "user.created-with-profile" | "company.created" | "company.updated" | "company.deleted" | "lead.created" | "lead.updated" | "lead.deleted" | "apiKey.created" | "apiKey.updated" | "voyage.created" | "voyage.created.manually" | "voyage.updated" | "voyage.disabled" | "voyage.has-order-voyage-disabled" | "order.created" | "order.updated" | "order.issuedTicket" | "order.childOrgIssuedTicket" | "order.childOrgIssuedTicketError" | "order.newManualIssueOrder" | "order.forcedCanceled" | "order.canceled" | "order.cancelTicket" | "cancel_ticket_request.created" | "cancel_ticket_request.child_org_created" | "cancel_ticket_request.updated" | "cancel_ticket_request.accepted" | "cancel_ticket_request.rejected" | "cancel_ticket_request.accepted_refunded" | "cancel_ticket_request.refunded" | "cancel_ticket_request.recalled" | "cancel_ticket_request.release_ticket" | "ticketWatchlist.targetReached" | "invoice.created" | "invoice.updated" | "invoice.published" | "invoice.adjusted" | "invoice.cancellation_fee_issued" | "invoice.replaced" | "invoice.failed" | "invoice.canceled" | "invoice.orphanReconcileAlert" | "disruption.created" | "disruption.updated" | "disruption.closed" | "operator.healthAlert" | "accounting.syncFailed" | "deposit.reviewQueued" | "bank.balanceChanged")[];
         };
         OrganizationIntegrationEmailItemReceiver: {
             /** @description The email address of receivers */
@@ -3302,13 +3827,15 @@ export interface components {
             /** @description The message templates */
             availableTemplates: string[];
             /** @description The lark items */
-            items: components["schemas"]["OrganizationIntegrationLarkItem"][];
+            items: components["schemas"]["OrganizationIntegrationLarkCustomBotItem"][];
+            /** @enum {number} */
+            routing_version?: 2;
             /** @description Lark Custom Bot signature verification secret */
             signature: string;
-            /** @description Lark Custom Bot webhook URL */
-            webhook_url: string;
+            /** @description Legacy shared Lark Custom Bot webhook URL */
+            webhook_url?: string;
         };
-        OrganizationIntegrationLarkItem: {
+        OrganizationIntegrationLarkCustomBotItem: {
             /**
              * @description Condition options for the trigger, Available options: [LogicalExpression Model](#model/logicalexpression) [FilterExpression Model](#model/filterexpression)
              * @example {
@@ -3318,87 +3845,23 @@ export interface components {
              *       "value": "1"
              *     }
              */
-            condition: Record<string, never>;
+            condition?: Record<string, never>;
+            /** @description Include the account balance in bank movement messages */
+            include_balance?: boolean;
             /** @description The receivers */
             receivers: components["schemas"]["OrganizationIntegrationLarkItemReceiver"];
             /** @description The picked message templates */
             templates: string[];
-            /** @description The events that will be triggered */
-            triggers: ({
-                CHILD_ORGANIZATION_CREATED: "child-organization.created";
-                ORGANIZATION_CREATED: "organization.created";
-                ORGANIZATION_DISABLED: "organization.disabled";
-                ORGANIZATION_ENABLED: "organization.enabled";
-                ORGANIZATION_UPDATED: "organization.updated";
-            } | {
-                CANCELED_PAYMENT: "booking.canceled_payment";
-                CANCEL_ORDER: "booking.cancelOrder";
-                CREATED: "booking.created";
-                HOLD_PAYMENT: "booking.hold_payment";
-                ISSUED_TICKET: "booking.issuedTicket";
-                ISSUED_TICKET_ERROR: "booking.issuedTicketError";
-                UPDATED: "booking.updated";
-            } | {
-                CUSTOMER_CREATED: "customer.created";
-                CUSTOMER_DELETED: "customer.deleted";
-                CUSTOMER_UPDATED: "customer.updated";
-            } | {
-                USER_CREATED: "user.created";
-                USER_CREATED_WITH_PROFILE: "user.created-with-profile";
-                USER_DELETE: "user.deleted";
-                USER_UPDATED: "user.updated";
-            } | {
-                COMPANY_CREATED: "company.created";
-                COMPANY_DELETED: "company.deleted";
-                COMPANY_UPDATED: "company.updated";
-            } | {
-                LEAD_CREATED: "lead.created";
-                LEAD_DELETED: "lead.deleted";
-                LEAD_UPDATED: "lead.updated";
-            } | {
-                API_KEY_CREATED: "apiKey.created";
-                API_KEY_DELETED: "apiKey.deleted";
-                API_KEY_UPDATED: "apiKey.updated";
-            } | {
-                HAS_ORDER_VOYAGE_DISABLED: "voyage.has-order-voyage-disabled";
-                VOYAGE_CREATED: "voyage.created";
-                VOYAGE_CREATED_MANUALLY: "voyage.created.manually";
-                VOYAGE_DISABLED: "voyage.disabled";
-                VOYAGE_UPDATED: "voyage.updated";
-            } | {
-                CANCELED: "order.canceled";
-                CANCELLED_TICKET: "order.cancelTicket";
-                CHILD_ORG_ISSUED_TICKET: "order.childOrgIssuedTicket";
-                CHILD_ORG_ISSUED_TICKET_ERROR: "order.childOrgIssuedTicketError";
-                CREATED: "order.created";
-                FORCED_CANCELED: "order.forcedCanceled";
-                ISSUED_TICKET: "order.issuedTicket";
-                NEW_MANUAL_ISSUE_ORDER: "order.newManualIssueOrder";
-                UPDATED: "order.updated";
-            } | {
-                ACCEPTED: "cancel_ticket_request.accepted";
-                ACCEPTED_REFUNDED: "cancel_ticket_request.accepted_refunded";
-                CHILD_ORG_CREATED: "cancel_ticket_request.child_org_created";
-                CREATED: "cancel_ticket_request.created";
-                RECALLED: "cancel_ticket_request.recalled";
-                REFUNDED: "cancel_ticket_request.refunded";
-                REJECTED: "cancel_ticket_request.rejected";
-                RELEASE_TICKET: "cancel_ticket_request.release_ticket";
-                UPDATED: "cancel_ticket_request.updated";
-            } | {
-                WATCHLIST_TARGET_REACHED: "ticketWatchlist.targetReached";
-            } | {
-                CANCELED: "invoice.canceled";
-                CREATED: "invoice.created";
-                FAILED: "invoice.failed";
-                ORPHAN_RECONCILE_ALERT: "invoice.orphanReconcileAlert";
-                PUBLISHED: "invoice.published";
-                UPDATED: "invoice.updated";
-            } | {
-                CLOSED: "disruption.closed";
-                CREATED: "disruption.created";
-                UPDATED: "disruption.updated";
-            })[];
+            triggers?: ("organization.created" | "organization.updated" | "organization.disabled" | "organization.enabled" | "child-organization.created" | "booking.created" | "booking.updated" | "booking.issuedTicket" | "booking.cancelOrder" | "booking.issuedTicketError" | "booking.hold_payment" | "booking.canceled_payment" | "booking.passengerInfoCompleted" | "booking.provisionalPaymentKept" | "customer.created" | "customer.updated" | "customer.deleted" | "user.created" | "user.updated" | "user.deleted" | "user.created-with-profile" | "company.created" | "company.updated" | "company.deleted" | "lead.created" | "lead.updated" | "lead.deleted" | "apiKey.created" | "apiKey.updated" | "voyage.created" | "voyage.created.manually" | "voyage.updated" | "voyage.disabled" | "voyage.has-order-voyage-disabled" | "order.created" | "order.updated" | "order.issuedTicket" | "order.childOrgIssuedTicket" | "order.childOrgIssuedTicketError" | "order.newManualIssueOrder" | "order.forcedCanceled" | "order.canceled" | "order.cancelTicket" | "cancel_ticket_request.created" | "cancel_ticket_request.child_org_created" | "cancel_ticket_request.updated" | "cancel_ticket_request.accepted" | "cancel_ticket_request.rejected" | "cancel_ticket_request.accepted_refunded" | "cancel_ticket_request.refunded" | "cancel_ticket_request.recalled" | "cancel_ticket_request.release_ticket" | "ticketWatchlist.targetReached" | "invoice.created" | "invoice.updated" | "invoice.published" | "invoice.adjusted" | "invoice.cancellation_fee_issued" | "invoice.replaced" | "invoice.failed" | "invoice.canceled" | "invoice.orphanReconcileAlert" | "disruption.created" | "disruption.updated" | "disruption.closed" | "operator.healthAlert" | "accounting.syncFailed" | "deposit.reviewQueued" | "bank.balanceChanged")[];
+            webhook_triggers?: components["schemas"]["OrganizationIntegrationLarkCustomBotTrigger"][];
+        };
+        OrganizationIntegrationLarkCustomBotTrigger: {
+            /** @enum {string} */
+            event: "organization.created" | "organization.updated" | "organization.disabled" | "organization.enabled" | "child-organization.created" | "booking.created" | "booking.updated" | "booking.issuedTicket" | "booking.cancelOrder" | "booking.issuedTicketError" | "booking.hold_payment" | "booking.canceled_payment" | "booking.passengerInfoCompleted" | "booking.provisionalPaymentKept" | "customer.created" | "customer.updated" | "customer.deleted" | "user.created" | "user.updated" | "user.deleted" | "user.created-with-profile" | "company.created" | "company.updated" | "company.deleted" | "lead.created" | "lead.updated" | "lead.deleted" | "apiKey.created" | "apiKey.updated" | "voyage.created" | "voyage.created.manually" | "voyage.updated" | "voyage.disabled" | "voyage.has-order-voyage-disabled" | "order.created" | "order.updated" | "order.issuedTicket" | "order.childOrgIssuedTicket" | "order.childOrgIssuedTicketError" | "order.newManualIssueOrder" | "order.forcedCanceled" | "order.canceled" | "order.cancelTicket" | "cancel_ticket_request.created" | "cancel_ticket_request.child_org_created" | "cancel_ticket_request.updated" | "cancel_ticket_request.accepted" | "cancel_ticket_request.rejected" | "cancel_ticket_request.accepted_refunded" | "cancel_ticket_request.refunded" | "cancel_ticket_request.recalled" | "cancel_ticket_request.release_ticket" | "ticketWatchlist.targetReached" | "invoice.created" | "invoice.updated" | "invoice.published" | "invoice.adjusted" | "invoice.cancellation_fee_issued" | "invoice.replaced" | "invoice.failed" | "invoice.canceled" | "invoice.orphanReconcileAlert" | "disruption.created" | "disruption.updated" | "disruption.closed" | "operator.healthAlert" | "accounting.syncFailed" | "deposit.reviewQueued" | "bank.balanceChanged";
+            /** @description Include balance for this bank trigger */
+            include_balance?: boolean;
+            signature?: string;
+            webhook_url: string;
         };
         OrganizationIntegrationLarkItemReceiver: {
             /** @description Lark chat_id of groups the bot has joined (OAuth group path — preferred). Format: oc_xxxxxxxx */
@@ -3440,87 +3903,15 @@ export interface components {
              *       "value": "1"
              *     }
              */
-            condition: Record<string, never>;
+            condition?: Record<string, never>;
+            /** @description Include the account balance in bank movement messages */
+            include_balance?: boolean;
             /** @description The receivers */
             receivers: components["schemas"]["OrganizationIntegrationTelegramItemReceiver"];
             /** @description The picked message templates */
             templates: string[];
             /** @description The events that will be triggered */
-            triggers: ({
-                CHILD_ORGANIZATION_CREATED: "child-organization.created";
-                ORGANIZATION_CREATED: "organization.created";
-                ORGANIZATION_DISABLED: "organization.disabled";
-                ORGANIZATION_ENABLED: "organization.enabled";
-                ORGANIZATION_UPDATED: "organization.updated";
-            } | {
-                CANCELED_PAYMENT: "booking.canceled_payment";
-                CANCEL_ORDER: "booking.cancelOrder";
-                CREATED: "booking.created";
-                HOLD_PAYMENT: "booking.hold_payment";
-                ISSUED_TICKET: "booking.issuedTicket";
-                ISSUED_TICKET_ERROR: "booking.issuedTicketError";
-                UPDATED: "booking.updated";
-            } | {
-                CUSTOMER_CREATED: "customer.created";
-                CUSTOMER_DELETED: "customer.deleted";
-                CUSTOMER_UPDATED: "customer.updated";
-            } | {
-                USER_CREATED: "user.created";
-                USER_CREATED_WITH_PROFILE: "user.created-with-profile";
-                USER_DELETE: "user.deleted";
-                USER_UPDATED: "user.updated";
-            } | {
-                COMPANY_CREATED: "company.created";
-                COMPANY_DELETED: "company.deleted";
-                COMPANY_UPDATED: "company.updated";
-            } | {
-                LEAD_CREATED: "lead.created";
-                LEAD_DELETED: "lead.deleted";
-                LEAD_UPDATED: "lead.updated";
-            } | {
-                API_KEY_CREATED: "apiKey.created";
-                API_KEY_DELETED: "apiKey.deleted";
-                API_KEY_UPDATED: "apiKey.updated";
-            } | {
-                HAS_ORDER_VOYAGE_DISABLED: "voyage.has-order-voyage-disabled";
-                VOYAGE_CREATED: "voyage.created";
-                VOYAGE_CREATED_MANUALLY: "voyage.created.manually";
-                VOYAGE_DISABLED: "voyage.disabled";
-                VOYAGE_UPDATED: "voyage.updated";
-            } | {
-                CANCELED: "order.canceled";
-                CANCELLED_TICKET: "order.cancelTicket";
-                CHILD_ORG_ISSUED_TICKET: "order.childOrgIssuedTicket";
-                CHILD_ORG_ISSUED_TICKET_ERROR: "order.childOrgIssuedTicketError";
-                CREATED: "order.created";
-                FORCED_CANCELED: "order.forcedCanceled";
-                ISSUED_TICKET: "order.issuedTicket";
-                NEW_MANUAL_ISSUE_ORDER: "order.newManualIssueOrder";
-                UPDATED: "order.updated";
-            } | {
-                ACCEPTED: "cancel_ticket_request.accepted";
-                ACCEPTED_REFUNDED: "cancel_ticket_request.accepted_refunded";
-                CHILD_ORG_CREATED: "cancel_ticket_request.child_org_created";
-                CREATED: "cancel_ticket_request.created";
-                RECALLED: "cancel_ticket_request.recalled";
-                REFUNDED: "cancel_ticket_request.refunded";
-                REJECTED: "cancel_ticket_request.rejected";
-                RELEASE_TICKET: "cancel_ticket_request.release_ticket";
-                UPDATED: "cancel_ticket_request.updated";
-            } | {
-                WATCHLIST_TARGET_REACHED: "ticketWatchlist.targetReached";
-            } | {
-                CANCELED: "invoice.canceled";
-                CREATED: "invoice.created";
-                FAILED: "invoice.failed";
-                ORPHAN_RECONCILE_ALERT: "invoice.orphanReconcileAlert";
-                PUBLISHED: "invoice.published";
-                UPDATED: "invoice.updated";
-            } | {
-                CLOSED: "disruption.closed";
-                CREATED: "disruption.created";
-                UPDATED: "disruption.updated";
-            })[];
+            triggers: ("organization.created" | "organization.updated" | "organization.disabled" | "organization.enabled" | "child-organization.created" | "booking.created" | "booking.updated" | "booking.issuedTicket" | "booking.cancelOrder" | "booking.issuedTicketError" | "booking.hold_payment" | "booking.canceled_payment" | "booking.passengerInfoCompleted" | "booking.provisionalPaymentKept" | "customer.created" | "customer.updated" | "customer.deleted" | "user.created" | "user.updated" | "user.deleted" | "user.created-with-profile" | "company.created" | "company.updated" | "company.deleted" | "lead.created" | "lead.updated" | "lead.deleted" | "apiKey.created" | "apiKey.updated" | "voyage.created" | "voyage.created.manually" | "voyage.updated" | "voyage.disabled" | "voyage.has-order-voyage-disabled" | "order.created" | "order.updated" | "order.issuedTicket" | "order.childOrgIssuedTicket" | "order.childOrgIssuedTicketError" | "order.newManualIssueOrder" | "order.forcedCanceled" | "order.canceled" | "order.cancelTicket" | "cancel_ticket_request.created" | "cancel_ticket_request.child_org_created" | "cancel_ticket_request.updated" | "cancel_ticket_request.accepted" | "cancel_ticket_request.rejected" | "cancel_ticket_request.accepted_refunded" | "cancel_ticket_request.refunded" | "cancel_ticket_request.recalled" | "cancel_ticket_request.release_ticket" | "ticketWatchlist.targetReached" | "invoice.created" | "invoice.updated" | "invoice.published" | "invoice.adjusted" | "invoice.cancellation_fee_issued" | "invoice.replaced" | "invoice.failed" | "invoice.canceled" | "invoice.orphanReconcileAlert" | "disruption.created" | "disruption.updated" | "disruption.closed" | "operator.healthAlert" | "accounting.syncFailed" | "deposit.reviewQueued" | "bank.balanceChanged")[];
         };
         OrganizationIntegrationTelegramItemReceiver: {
             /** @description Telegram chat IDs of receivers */
@@ -3538,84 +3929,16 @@ export interface components {
              *       "value": "1"
              *     }
              */
-            condition: Record<string, never>;
+            condition?: Record<string, never>;
+            /** @description When false, this endpoint is skipped for every event. Missing means on. */
+            enabled?: boolean;
+            /** @description Include the account balance in bank movement payloads */
+            include_balance?: boolean;
+            /** @description Optional human-readable label for this webhook endpoint */
+            name?: string;
             /** @description The events that will be triggered */
-            triggers: ({
-                CHILD_ORGANIZATION_CREATED: "child-organization.created";
-                ORGANIZATION_CREATED: "organization.created";
-                ORGANIZATION_DISABLED: "organization.disabled";
-                ORGANIZATION_ENABLED: "organization.enabled";
-                ORGANIZATION_UPDATED: "organization.updated";
-            } | {
-                CANCELED_PAYMENT: "booking.canceled_payment";
-                CANCEL_ORDER: "booking.cancelOrder";
-                CREATED: "booking.created";
-                HOLD_PAYMENT: "booking.hold_payment";
-                ISSUED_TICKET: "booking.issuedTicket";
-                ISSUED_TICKET_ERROR: "booking.issuedTicketError";
-                UPDATED: "booking.updated";
-            } | {
-                CUSTOMER_CREATED: "customer.created";
-                CUSTOMER_DELETED: "customer.deleted";
-                CUSTOMER_UPDATED: "customer.updated";
-            } | {
-                USER_CREATED: "user.created";
-                USER_CREATED_WITH_PROFILE: "user.created-with-profile";
-                USER_DELETE: "user.deleted";
-                USER_UPDATED: "user.updated";
-            } | {
-                COMPANY_CREATED: "company.created";
-                COMPANY_DELETED: "company.deleted";
-                COMPANY_UPDATED: "company.updated";
-            } | {
-                LEAD_CREATED: "lead.created";
-                LEAD_DELETED: "lead.deleted";
-                LEAD_UPDATED: "lead.updated";
-            } | {
-                API_KEY_CREATED: "apiKey.created";
-                API_KEY_DELETED: "apiKey.deleted";
-                API_KEY_UPDATED: "apiKey.updated";
-            } | {
-                HAS_ORDER_VOYAGE_DISABLED: "voyage.has-order-voyage-disabled";
-                VOYAGE_CREATED: "voyage.created";
-                VOYAGE_CREATED_MANUALLY: "voyage.created.manually";
-                VOYAGE_DISABLED: "voyage.disabled";
-                VOYAGE_UPDATED: "voyage.updated";
-            } | {
-                CANCELED: "order.canceled";
-                CANCELLED_TICKET: "order.cancelTicket";
-                CHILD_ORG_ISSUED_TICKET: "order.childOrgIssuedTicket";
-                CHILD_ORG_ISSUED_TICKET_ERROR: "order.childOrgIssuedTicketError";
-                CREATED: "order.created";
-                FORCED_CANCELED: "order.forcedCanceled";
-                ISSUED_TICKET: "order.issuedTicket";
-                NEW_MANUAL_ISSUE_ORDER: "order.newManualIssueOrder";
-                UPDATED: "order.updated";
-            } | {
-                ACCEPTED: "cancel_ticket_request.accepted";
-                ACCEPTED_REFUNDED: "cancel_ticket_request.accepted_refunded";
-                CHILD_ORG_CREATED: "cancel_ticket_request.child_org_created";
-                CREATED: "cancel_ticket_request.created";
-                RECALLED: "cancel_ticket_request.recalled";
-                REFUNDED: "cancel_ticket_request.refunded";
-                REJECTED: "cancel_ticket_request.rejected";
-                RELEASE_TICKET: "cancel_ticket_request.release_ticket";
-                UPDATED: "cancel_ticket_request.updated";
-            } | {
-                WATCHLIST_TARGET_REACHED: "ticketWatchlist.targetReached";
-            } | {
-                CANCELED: "invoice.canceled";
-                CREATED: "invoice.created";
-                FAILED: "invoice.failed";
-                ORPHAN_RECONCILE_ALERT: "invoice.orphanReconcileAlert";
-                PUBLISHED: "invoice.published";
-                UPDATED: "invoice.updated";
-            } | {
-                CLOSED: "disruption.closed";
-                CREATED: "disruption.created";
-                UPDATED: "disruption.updated";
-            })[];
-            /** @description The webhook URL */
+            triggers: components["schemas"]["WebhookEventType"][];
+            /** @description The webhook URL (public https; SSRF guard applied to new/changed URLs) */
             webhook_url: string;
         };
         OrganizationIntegrationZalo: {
@@ -3634,87 +3957,13 @@ export interface components {
              *       "value": "1"
              *     }
              */
-            condition: Record<string, never>;
+            condition?: Record<string, never>;
             /** @description The phone number of receivers */
             receivers: components["schemas"]["OrganizationIntegrationZaloItemReceiver"];
             /** @description The picked zalo message templates */
             templates: string[];
             /** @description The events that will be triggered */
-            triggers: ({
-                CHILD_ORGANIZATION_CREATED: "child-organization.created";
-                ORGANIZATION_CREATED: "organization.created";
-                ORGANIZATION_DISABLED: "organization.disabled";
-                ORGANIZATION_ENABLED: "organization.enabled";
-                ORGANIZATION_UPDATED: "organization.updated";
-            } | {
-                CANCELED_PAYMENT: "booking.canceled_payment";
-                CANCEL_ORDER: "booking.cancelOrder";
-                CREATED: "booking.created";
-                HOLD_PAYMENT: "booking.hold_payment";
-                ISSUED_TICKET: "booking.issuedTicket";
-                ISSUED_TICKET_ERROR: "booking.issuedTicketError";
-                UPDATED: "booking.updated";
-            } | {
-                CUSTOMER_CREATED: "customer.created";
-                CUSTOMER_DELETED: "customer.deleted";
-                CUSTOMER_UPDATED: "customer.updated";
-            } | {
-                USER_CREATED: "user.created";
-                USER_CREATED_WITH_PROFILE: "user.created-with-profile";
-                USER_DELETE: "user.deleted";
-                USER_UPDATED: "user.updated";
-            } | {
-                COMPANY_CREATED: "company.created";
-                COMPANY_DELETED: "company.deleted";
-                COMPANY_UPDATED: "company.updated";
-            } | {
-                LEAD_CREATED: "lead.created";
-                LEAD_DELETED: "lead.deleted";
-                LEAD_UPDATED: "lead.updated";
-            } | {
-                API_KEY_CREATED: "apiKey.created";
-                API_KEY_DELETED: "apiKey.deleted";
-                API_KEY_UPDATED: "apiKey.updated";
-            } | {
-                HAS_ORDER_VOYAGE_DISABLED: "voyage.has-order-voyage-disabled";
-                VOYAGE_CREATED: "voyage.created";
-                VOYAGE_CREATED_MANUALLY: "voyage.created.manually";
-                VOYAGE_DISABLED: "voyage.disabled";
-                VOYAGE_UPDATED: "voyage.updated";
-            } | {
-                CANCELED: "order.canceled";
-                CANCELLED_TICKET: "order.cancelTicket";
-                CHILD_ORG_ISSUED_TICKET: "order.childOrgIssuedTicket";
-                CHILD_ORG_ISSUED_TICKET_ERROR: "order.childOrgIssuedTicketError";
-                CREATED: "order.created";
-                FORCED_CANCELED: "order.forcedCanceled";
-                ISSUED_TICKET: "order.issuedTicket";
-                NEW_MANUAL_ISSUE_ORDER: "order.newManualIssueOrder";
-                UPDATED: "order.updated";
-            } | {
-                ACCEPTED: "cancel_ticket_request.accepted";
-                ACCEPTED_REFUNDED: "cancel_ticket_request.accepted_refunded";
-                CHILD_ORG_CREATED: "cancel_ticket_request.child_org_created";
-                CREATED: "cancel_ticket_request.created";
-                RECALLED: "cancel_ticket_request.recalled";
-                REFUNDED: "cancel_ticket_request.refunded";
-                REJECTED: "cancel_ticket_request.rejected";
-                RELEASE_TICKET: "cancel_ticket_request.release_ticket";
-                UPDATED: "cancel_ticket_request.updated";
-            } | {
-                WATCHLIST_TARGET_REACHED: "ticketWatchlist.targetReached";
-            } | {
-                CANCELED: "invoice.canceled";
-                CREATED: "invoice.created";
-                FAILED: "invoice.failed";
-                ORPHAN_RECONCILE_ALERT: "invoice.orphanReconcileAlert";
-                PUBLISHED: "invoice.published";
-                UPDATED: "invoice.updated";
-            } | {
-                CLOSED: "disruption.closed";
-                CREATED: "disruption.created";
-                UPDATED: "disruption.updated";
-            })[];
+            triggers: ("organization.created" | "organization.updated" | "organization.disabled" | "organization.enabled" | "child-organization.created" | "booking.created" | "booking.updated" | "booking.issuedTicket" | "booking.cancelOrder" | "booking.issuedTicketError" | "booking.hold_payment" | "booking.canceled_payment" | "booking.passengerInfoCompleted" | "booking.provisionalPaymentKept" | "customer.created" | "customer.updated" | "customer.deleted" | "user.created" | "user.updated" | "user.deleted" | "user.created-with-profile" | "company.created" | "company.updated" | "company.deleted" | "lead.created" | "lead.updated" | "lead.deleted" | "apiKey.created" | "apiKey.updated" | "voyage.created" | "voyage.created.manually" | "voyage.updated" | "voyage.disabled" | "voyage.has-order-voyage-disabled" | "order.created" | "order.updated" | "order.issuedTicket" | "order.childOrgIssuedTicket" | "order.childOrgIssuedTicketError" | "order.newManualIssueOrder" | "order.forcedCanceled" | "order.canceled" | "order.cancelTicket" | "cancel_ticket_request.created" | "cancel_ticket_request.child_org_created" | "cancel_ticket_request.updated" | "cancel_ticket_request.accepted" | "cancel_ticket_request.rejected" | "cancel_ticket_request.accepted_refunded" | "cancel_ticket_request.refunded" | "cancel_ticket_request.recalled" | "cancel_ticket_request.release_ticket" | "ticketWatchlist.targetReached" | "invoice.created" | "invoice.updated" | "invoice.published" | "invoice.adjusted" | "invoice.cancellation_fee_issued" | "invoice.replaced" | "invoice.failed" | "invoice.canceled" | "invoice.orphanReconcileAlert" | "disruption.created" | "disruption.updated" | "disruption.closed" | "operator.healthAlert" | "accounting.syncFailed" | "deposit.reviewQueued" | "bank.balanceChanged")[];
         };
         OrganizationIntegrationZaloItemReceiver: {
             /** @description The key of payload object to be used as phone number */
@@ -3756,6 +4005,8 @@ export interface components {
             global_default_limit_seri?: number;
         };
         OrganizationSettings: {
+            /** @description The accounting (AMIS) settings of the organization */
+            accounting?: components["schemas"]["OrganizationAccountingSettings"];
             /** @description The appearance settings of the organization */
             appearance?: components["schemas"]["OrganizationAppearanceSetting"];
             /** @description The application settings of the organization */
@@ -3771,7 +4022,7 @@ export interface components {
             /** @description The Integration settings of the organization */
             integrations?: components["schemas"]["OrganizationIntegrationSetting"];
             /** @description The settings of the organization */
-            organization: components["schemas"]["IndividualOrganizationInfoSetting"] | components["schemas"]["CompanyOrganizationInfoSetting"] | components["schemas"]["OTAOrganizationInfoSetting"];
+            organization: components["schemas"]["IndividualOrganizationInfoSetting"] | components["schemas"]["CompanyOrganizationInfoSetting"] | components["schemas"]["OTAOrganizationInfoSetting"] | components["schemas"]["HouseholdOrganizationInfoSetting"];
             /** @description The payment settings of the organization */
             payment: components["schemas"]["OrganizationPaymentSetting"];
             /** @description The seri ticket settings of the organization */
@@ -3813,10 +4064,7 @@ export interface components {
              * @example ACME Corporation
              */
             mail_default_name?: string;
-            /**
-             * @description The password
-             * @example password
-             */
+            /** @description The password (write-only; never echoed in responses) */
             mail_password?: string;
             /**
              * @description The user name
@@ -3865,7 +4113,7 @@ export interface components {
             /** @description The rules for the nationality input field. */
             national_abbrev: components["schemas"]["InputRules"];
             /** @description The rules for the passport expiry date input field. */
-            passport_expired_at: components["schemas"]["InputRules"];
+            passport_expired_at?: components["schemas"]["InputRules"];
             /** @description The rules for the phone number input field. */
             phone_number: components["schemas"]["InputRules"];
             /** @description The rules for the plate number input field. */
@@ -3900,6 +4148,61 @@ export interface components {
              * @enum {string}
              */
             payment_type?: "main" | "top_up" | "vat" | "non_vat";
+        };
+        Port: {
+            access_md?: components["schemas"]["LocalizedText"];
+            address: components["schemas"]["LocalizedText"];
+            /** @default [] */
+            aliases: string[];
+            /** @default [] */
+            amenities: string[];
+            cover_image?: components["schemas"]["MediaItem"] | null;
+            /** Format: date-time */
+            createdAt?: string;
+            /** @default [] */
+            faq: components["schemas"]["FaqItem"][];
+            /** @default [] */
+            gallery: components["schemas"]["MediaItem"][];
+            geo: components["schemas"]["PortGeo"];
+            google_maps_url?: string | null;
+            /** @example 660f1f77bcf86cd799439011 */
+            id: string;
+            /** Format: date-time */
+            last_verified_at?: string | null;
+            /** @example 507f1f77bcf86cd799439011 */
+            location_id: string;
+            /** @enum {string} */
+            mode: "high-speed-ferry" | "car-ferry" | "river" | "private-pier" | "international-river" | "island-shuttle";
+            name: components["schemas"]["LocalizedText"];
+            /** @default [] */
+            piers: components["schemas"]["PortPier"][];
+            /** @description Port fee in VND; blank (null) means no fee, same as 0. */
+            port_fee_vnd?: number | null;
+            /** @example bai-vong */
+            slug: string;
+            /** @default 0 */
+            sort_order: number;
+            /**
+             * @default active
+             * @enum {string}
+             */
+            status: "active" | "suspended" | "reserve" | "new-launch" | "deprecated";
+            summary?: components["schemas"]["LocalizedText"];
+            /** Format: date-time */
+            updatedAt?: string;
+        };
+        PortGeo: {
+            /** @example 10.1714 */
+            lat: number;
+            /** @example 104.0176 */
+            lng: number;
+        };
+        PortPier: {
+            geo?: components["schemas"]["PortGeo"] | null;
+            /** @example Cầu tàu số 1 */
+            name: string;
+            /** @default [] */
+            operator_ids: string[];
         };
         PublicDisruptionBookingDto: {
             /** @example BK12345 */
@@ -3968,6 +4271,10 @@ export interface components {
             name: string;
         };
         Route: {
+            aliases?: string[];
+            body_md?: components["schemas"]["LocalizedText"];
+            cover_image?: components["schemas"]["MediaItem"] | null;
+            cross_border?: boolean;
             /**
              * @description Abbreviation of the departure location.
              * @example can-tho
@@ -4003,6 +4310,10 @@ export interface components {
              * @example false
              */
             disable: boolean;
+            display_name?: components["schemas"]["LocalizedText"];
+            distance_km?: number | null;
+            faq?: components["schemas"]["FaqItem"][];
+            gallery?: components["schemas"]["MediaItem"][];
             /**
              * @description Unique identifier for the route.
              * @example 1
@@ -4013,8 +4324,22 @@ export interface components {
              * @example false
              */
             isVietnameseOnly: boolean;
+            /** Format: date-time */
+            last_verified_at?: string | null;
             /** @description List of operators servicing this route. */
             operators?: components["schemas"]["OperatorRoute"][];
+            parent_route_id?: string | null;
+            /** @enum {string} */
+            route_type?: "tau-cao-toc" | "pha-ro-ro" | "tau-song" | "high-speed-ferry" | "car-ferry" | "international-river" | "island-shuttle" | "river-cruise";
+            season_weather_md?: components["schemas"]["LocalizedText"];
+            /**
+             * @description Unique kebab-case catalog slug (immutable once set).
+             * @example rach-gia-phu-quoc
+             */
+            slug?: string;
+            /** @enum {string} */
+            status?: "active" | "suspended" | "reserve" | "new-launch" | "deprecated";
+            visa_note_md?: components["schemas"]["LocalizedText"];
         };
         SMSBankingPaymentSetting: {
             /** @description Access code of this organization. Equal to organization ID by default */
@@ -4035,6 +4360,32 @@ export interface components {
             secure_hash?: string;
         };
         SavedVoucher: Record<string, never>;
+        ServiceErrorResponse: {
+            /**
+             * @description Service error detail: keys are field or entity names, values are string codes or nested objects.
+             * @example {
+             *       "id": "OrganizationNotExists"
+             *     }
+             */
+            errors: {
+                [key: string]: unknown;
+            };
+            /**
+             * @description Request path.
+             * @example /api/v1/organizations/reservable-credit
+             */
+            path: string;
+            /**
+             * @description HTTP status code the service threw (e.g. 404 Not Found).
+             * @example 404
+             */
+            status: number;
+            /**
+             * Format: date-time
+             * @description ISO-8601 timestamp of the error.
+             */
+            timestamp: string;
+        };
         SettingCustomerSource: {
             /**
              * @description value of customer source
@@ -4051,6 +4402,11 @@ export interface components {
              * @example Partner
              */
             name: string;
+            /**
+             * @description Public customer website this source stands for (https). Booking mails link to it. A source whose name is a bare hostname (e.g. "Vetaucaotoc.net") is a website without this field.
+             * @example https://vetaucaotoc.net
+             */
+            website_url?: string;
         };
         SettingCustomerType: {
             /** @description value of customer type */
@@ -4127,6 +4483,11 @@ export interface components {
              * @example false
              */
             is_child: boolean | null;
+            /**
+             * @description Quick booking: passenger identity not filled in yet (name, ID, date of birth are blank). Cannot be paid or issued until completed.
+             * @example false
+             */
+            is_provisional?: boolean;
             /**
              * @description Indicates if the ticket is a serial ticket.
              * @example false
@@ -4471,6 +4832,8 @@ export interface components {
              * @example P4901BBXUY
              */
             id: string;
+            /** @description Review-queue UK rows only: the IPN receipt that produced this row. */
+            ipn_receipt_id?: string;
             /** @description Full transaction message */
             message: string;
             /**
@@ -4484,7 +4847,7 @@ export interface components {
              *         Unknown = 'unknown'
              * @enum {string|null}
              */
-            operator_code: "phuquocexpress" | "mailinhexpress" | "hoabinhship" | "greenlines" | "superdong" | "lightning68" | "phuquyexpress" | "cangsaky" | "binhanhatien" | "thanhthoi" | "hangchautourist" | "chankhaluxury" | "saigonwatergo" | "unknown" | null;
+            operator_code: "phuquocexpress" | "mailinhexpress" | "hoabinhship" | "greenlines" | "superdong" | "lightning68" | "phuquyexpress" | "cangsaky" | "binhanhatien" | "thanhthoi" | "hangchautourist" | "chankhaluxury" | "saigonwatergo" | "uatexpress" | "unknown" | null;
             /**
              * @description Order ID associated with the transaction
              * @example P4901BBXUY
@@ -4512,12 +4875,14 @@ export interface components {
              * @description The payment method associated with this transaction
              * @enum {string}
              */
-            payment_method: "unknown" | "sms_banking" | "one_pay";
+            payment_method: "unknown" | "sms_banking" | "one_pay" | "cas" | "sepay" | "vietinbank" | "bank_transfer";
             /**
              * @description For CH (RevertPayment) rows: the id of the payment transaction that was reverted. Unique — a payment transaction can be reverted at most once.
              * @example P4901BBXUY
              */
             reverted_transaction_id?: string;
+            /** @description Review-queue UK rows only: why the money waits for a human (e.g. DUPLICATE_30M, RECEIPT_STUCK, CREDIT_FAILED). */
+            review_reason?: string;
             /**
              * @description Status of this transaction. Available options:
              *           // Thất bại
@@ -4546,6 +4911,11 @@ export interface components {
             updatedAt: string;
         };
         UpdateBookingDto: {
+            /**
+             * @description Mã đơn vị quan hệ ngân sách (7 digits) when the buyer is a state-budget unit.
+             * @example 1234567
+             */
+            VAT_budget_code?: string;
             /**
              * @description Buyer name for VAT purposes.
              * @example John Doe
@@ -4806,10 +5176,25 @@ export interface components {
         };
         VATInvoice: {
             /**
+             * @description Mã đơn vị quan hệ ngân sách (7 digits) of a state-budget unit buyer.
+             * @example 1234567
+             */
+            VAT_budget_code?: string;
+            /**
+             * @description Kind of buyer the invoice is issued to. Set by the publish strategies; B2C derives it from the VAT info.
+             * @enum {string}
+             */
+            VAT_buyer_kind?: "individual" | "household" | "company" | "ota" | "state";
+            /**
              * @description Buyer name for VAT purposes.
              * @example John Doe
              */
             VAT_buyer_name: string;
+            /**
+             * @description Citizen ID (CCCD, 12 digits) of an individual buyer.
+             * @example 079201012345
+             */
+            VAT_citizen_id?: string;
             /**
              * @description Company address for VAT purposes.
              * @example 123 Main St, City
@@ -4830,6 +5215,32 @@ export interface components {
              * @example 1234567890
              */
             VAT_tax_number: string;
+        };
+        ValidationErrorResponse: {
+            /**
+             * @description Field path → validation message. Nested DTOs produce nested objects; a field with several constraints joins them with ", ".
+             * @example {
+             *       "tickets.0.social_id": "social_id should not be empty"
+             *     }
+             */
+            errors: {
+                [key: string]: unknown;
+            };
+            /**
+             * @description Request path.
+             * @example /api/v1/bookings
+             */
+            path: string;
+            /**
+             * @description Always 422 for a DTO validation failure.
+             * @example 422
+             */
+            status: number;
+            /**
+             * Format: date-time
+             * @description ISO-8601 timestamp of the error.
+             */
+            timestamp: string;
         };
         Voucher: {
             /**
@@ -4979,15 +5390,15 @@ export interface components {
              */
             id: string;
             /**
-             * @description Indicates if the voyage was created manually & managed by NCMK.
+             * @description Indicates if the voyage was created manually & managed by NCMK. Only returned for the root org (root org).
              * @example false
              */
-            is_manual: boolean;
+            is_manual?: boolean;
             /**
-             * @description Indicates if the voyage is sold out (no remaining seats reported by operator).
+             * @description Indicates if the voyage is sold out (no remaining seats reported by operator). Only returned for the root org (root org).
              * @example false
              */
-            is_sold_out: boolean;
+            is_sold_out?: boolean;
             /**
              * @description Number of vehicle currently on the voyage those were sent from FerryVN.
              * @example 2
@@ -5075,6 +5486,8 @@ export interface components {
              * @example 2024-10-10T15:00:00Z
              */
             updatedAt: string;
+            /** @description Matched master catalog vessel for this voyage, or null if unmapped. */
+            vessel?: components["schemas"]["VoyageVesselRef"] | null;
         };
         VoyageCountSummary: {
             /** Format: date-time */
@@ -5093,12 +5506,21 @@ export interface components {
             /** @description A list of configurations for ticket types. */
             ticket_type_configs: components["schemas"]["TicketTypeConfig"][];
         };
+        VoyageVesselRef: {
+            /** @example PQE6 */
+            code: string;
+            /** @example 65a5f8b1482a56f38dba24fd */
+            id: string;
+            name: components["schemas"]["LocalizedText"];
+            /** @example pqe-6 */
+            slug: string;
+        };
         VoyageWithAdditions: {
-            /** @description Ticket price additions */
-            additions?: components["schemas"]["TicketPriceAddition"][];
             /** @description Voyage details */
             voyage: components["schemas"]["Voyage"];
         };
+        /** @enum {string} */
+        WebhookEventType: "child-organization.created" | "booking.created" | "booking.updated" | "booking.issuedTicket" | "booking.issuedTicketError" | "customer.created" | "customer.updated" | "customer.deleted" | "user.created" | "user.updated" | "user.deleted" | "company.created" | "company.updated" | "company.deleted" | "lead.created" | "lead.updated" | "lead.deleted" | "apiKey.created" | "apiKey.updated" | "voyage.created" | "voyage.updated" | "voyage.disabled" | "voyage.has-order-voyage-disabled" | "order.issuedTicket" | "order.childOrgIssuedTicket" | "order.childOrgIssuedTicketError" | "order.newManualIssueOrder" | "order.canceled" | "order.cancelTicket" | "cancel_ticket_request.created" | "cancel_ticket_request.child_org_created" | "cancel_ticket_request.accepted" | "cancel_ticket_request.rejected" | "cancel_ticket_request.accepted_refunded" | "cancel_ticket_request.refunded" | "cancel_ticket_request.recalled" | "cancel_ticket_request.release_ticket" | "ticketWatchlist.targetReached" | "invoice.created" | "invoice.updated" | "invoice.published" | "invoice.failed" | "disruption.created" | "disruption.updated" | "disruption.closed" | "bank.balanceChanged";
     };
     responses: never;
     parameters: never;
@@ -5203,6 +5625,51 @@ export interface operations {
                     "application/json": components["schemas"]["CursorInfinityPaginationBookingResponseDto"];
                 };
             };
+            /** @description API key missing or invalid. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HttpErrorResponse"];
+                };
+            };
+            /** @description Access denied: permission not granted to this API key, unknown/foreign id, or caller IP not allowed. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HttpErrorResponse"];
+                };
+            };
+            /** @description Unprocessable: DTO validation failure or a domain business error (errorCode). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ValidationErrorResponse"] | components["schemas"]["BusinessErrorResponse"];
+                };
+            };
+            /** @description Too many requests. Retry after 60 seconds for every 429 — no need to inspect the body. Two sources: the per-booking 120140 retry cooldown (5 attempts / 60 s per booking) and the edge throttler (no business code in the body). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HttpErrorResponse"] | components["schemas"]["BusinessErrorResponse"];
+                };
+            };
+            /** @description Unexpected server error; the body is not a contract. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HttpErrorResponse"];
+                };
+            };
         };
     };
     BookingsController_create_v1: {
@@ -5218,12 +5685,58 @@ export interface operations {
             };
         };
         responses: {
+            /** @description 201; `depart_order`/`return_order` are null on create — read them via `GET /bookings/{id}`. */
             201: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": components["schemas"]["Booking"];
+                };
+            };
+            /** @description API key missing or invalid. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HttpErrorResponse"];
+                };
+            };
+            /** @description Access denied: permission not granted to this API key, unknown/foreign id, or caller IP not allowed. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HttpErrorResponse"];
+                };
+            };
+            /** @description Unprocessable: DTO validation failure or a domain business error (errorCode). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ValidationErrorResponse"] | components["schemas"]["BusinessErrorResponse"];
+                };
+            };
+            /** @description Too many requests. Retry after 60 seconds for every 429 — no need to inspect the body. Two sources: the per-booking 120140 retry cooldown (5 attempts / 60 s per booking) and the edge throttler (no business code in the body). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HttpErrorResponse"] | components["schemas"]["BusinessErrorResponse"];
+                };
+            };
+            /** @description Unexpected server error; the body is not a contract. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HttpErrorResponse"];
                 };
             };
         };
@@ -5258,6 +5771,51 @@ export interface operations {
                     "application/json": components["schemas"]["CursorInfinityPaginationCensoredBookingForParentOrgResponseDto"];
                 };
             };
+            /** @description API key missing or invalid. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HttpErrorResponse"];
+                };
+            };
+            /** @description Access denied: permission not granted to this API key, unknown/foreign id, or caller IP not allowed. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HttpErrorResponse"];
+                };
+            };
+            /** @description Unprocessable: DTO validation failure or a domain business error (errorCode). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ValidationErrorResponse"] | components["schemas"]["BusinessErrorResponse"];
+                };
+            };
+            /** @description Too many requests. Retry after 60 seconds for every 429 — no need to inspect the body. Two sources: the per-booking 120140 retry cooldown (5 attempts / 60 s per booking) and the edge throttler (no business code in the body). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HttpErrorResponse"] | components["schemas"]["BusinessErrorResponse"];
+                };
+            };
+            /** @description Unexpected server error; the body is not a contract. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HttpErrorResponse"];
+                };
+            };
         };
     };
     BookingsController_confirmToIssue_v1: {
@@ -5278,6 +5836,60 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description API key missing or invalid. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HttpErrorResponse"];
+                };
+            };
+            /** @description Access denied: permission not granted to this API key, unknown/foreign id, or caller IP not allowed. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HttpErrorResponse"];
+                };
+            };
+            /** @description Not found: either a Nest default body (unknown route) or a service-thrown body with a `{status, errors}` shape. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HttpErrorResponse"] | components["schemas"]["ServiceErrorResponse"];
+                };
+            };
+            /** @description Unprocessable: DTO validation failure or a domain business error (errorCode). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ValidationErrorResponse"] | components["schemas"]["BusinessErrorResponse"];
+                };
+            };
+            /** @description Too many requests. Retry after 60 seconds for every 429 — no need to inspect the body. Two sources: the per-booking 120140 retry cooldown (5 attempts / 60 s per booking) and the edge throttler (no business code in the body). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HttpErrorResponse"] | components["schemas"]["BusinessErrorResponse"];
+                };
+            };
+            /** @description Unexpected server error; the body is not a contract. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HttpErrorResponse"];
+                };
+            };
         };
     };
     BookingsController_reDownloadTicketFiles_v1: {
@@ -5297,6 +5909,51 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description API key missing or invalid. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HttpErrorResponse"];
+                };
+            };
+            /** @description Access denied: permission not granted to this API key, unknown/foreign id, or caller IP not allowed. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HttpErrorResponse"];
+                };
+            };
+            /** @description Unprocessable: DTO validation failure or a domain business error (errorCode). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ValidationErrorResponse"] | components["schemas"]["BusinessErrorResponse"];
+                };
+            };
+            /** @description Too many requests. Retry after 60 seconds for every 429 — no need to inspect the body. Two sources: the per-booking 120140 retry cooldown (5 attempts / 60 s per booking) and the edge throttler (no business code in the body). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HttpErrorResponse"] | components["schemas"]["BusinessErrorResponse"];
+                };
+            };
+            /** @description Unexpected server error; the body is not a contract. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HttpErrorResponse"];
+                };
             };
         };
     };
@@ -5320,6 +5977,33 @@ export interface operations {
                     "application/json": components["schemas"]["NoAuthBookingDto"];
                 };
             };
+            /** @description Unprocessable: DTO validation failure or a domain business error (errorCode). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ValidationErrorResponse"] | components["schemas"]["BusinessErrorResponse"];
+                };
+            };
+            /** @description Too many requests. Retry after 60 seconds for every 429 — no need to inspect the body. Two sources: the per-booking 120140 retry cooldown (5 attempts / 60 s per booking) and the edge throttler (no business code in the body). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HttpErrorResponse"] | components["schemas"]["BusinessErrorResponse"];
+                };
+            };
+            /** @description Unexpected server error; the body is not a contract. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HttpErrorResponse"];
+                };
+            };
         };
     };
     BookingsController_findOne_v1: {
@@ -5340,6 +6024,42 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Booking"];
+                };
+            };
+            /** @description API key missing or invalid. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HttpErrorResponse"];
+                };
+            };
+            /** @description Access denied: permission not granted to this API key, unknown/foreign id, or caller IP not allowed. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HttpErrorResponse"];
+                };
+            };
+            /** @description Too many requests. Retry after 60 seconds for every 429 — no need to inspect the body. Two sources: the per-booking 120140 retry cooldown (5 attempts / 60 s per booking) and the edge throttler (no business code in the body). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HttpErrorResponse"] | components["schemas"]["BusinessErrorResponse"];
+                };
+            };
+            /** @description Unexpected server error; the body is not a contract. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HttpErrorResponse"];
                 };
             };
         };
@@ -5366,6 +6086,51 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Booking"];
+                };
+            };
+            /** @description API key missing or invalid. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HttpErrorResponse"];
+                };
+            };
+            /** @description Access denied: permission not granted to this API key, unknown/foreign id, or caller IP not allowed. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HttpErrorResponse"];
+                };
+            };
+            /** @description Unprocessable: DTO validation failure or a domain business error (errorCode). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ValidationErrorResponse"] | components["schemas"]["BusinessErrorResponse"];
+                };
+            };
+            /** @description Too many requests. Retry after 60 seconds for every 429 — no need to inspect the body. Two sources: the per-booking 120140 retry cooldown (5 attempts / 60 s per booking) and the edge throttler (no business code in the body). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HttpErrorResponse"] | components["schemas"]["BusinessErrorResponse"];
+                };
+            };
+            /** @description Unexpected server error; the body is not a contract. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HttpErrorResponse"];
                 };
             };
         };
@@ -5416,6 +6181,51 @@ export interface operations {
                     "application/json": components["schemas"]["CursorInfinityPaginationCancelTicketRequestResponseDto"];
                 };
             };
+            /** @description API key missing or invalid. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HttpErrorResponse"];
+                };
+            };
+            /** @description Access denied: permission not granted to this API key, unknown/foreign id, or caller IP not allowed. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HttpErrorResponse"];
+                };
+            };
+            /** @description Unprocessable: DTO validation failure or a domain business error (errorCode). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ValidationErrorResponse"] | components["schemas"]["BusinessErrorResponse"];
+                };
+            };
+            /** @description Too many requests. Retry after 60 seconds for every 429 — no need to inspect the body. Two sources: the per-booking 120140 retry cooldown (5 attempts / 60 s per booking) and the edge throttler (no business code in the body). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HttpErrorResponse"] | components["schemas"]["BusinessErrorResponse"];
+                };
+            };
+            /** @description Unexpected server error; the body is not a contract. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HttpErrorResponse"];
+                };
+            };
         };
     };
     CancelTicketRequestController_create_v1: {
@@ -5437,6 +6247,51 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CancelTicketRequest"];
+                };
+            };
+            /** @description API key missing or invalid. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HttpErrorResponse"];
+                };
+            };
+            /** @description Access denied: permission not granted to this API key, unknown/foreign id, or caller IP not allowed. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HttpErrorResponse"];
+                };
+            };
+            /** @description Unprocessable: DTO validation failure or a domain business error (errorCode). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ValidationErrorResponse"] | components["schemas"]["BusinessErrorResponse"];
+                };
+            };
+            /** @description Too many requests. Retry after 60 seconds for every 429 — no need to inspect the body. Two sources: the per-booking 120140 retry cooldown (5 attempts / 60 s per booking) and the edge throttler (no business code in the body). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HttpErrorResponse"] | components["schemas"]["BusinessErrorResponse"];
+                };
+            };
+            /** @description Unexpected server error; the body is not a contract. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HttpErrorResponse"];
                 };
             };
         };
@@ -5625,6 +6480,10 @@ export interface operations {
                 sort?: string;
                 /** @description Dynamic filters as JSON array. Example: "[{"field":"location_name","op":"contains","value":"North"}]" */
                 dynamicFilters?: string;
+                /** @description Search query matching location_name, name_i18n, slug, abbreviation, or aliases */
+                q?: string;
+                status?: "active" | "suspended" | "reserve" | "new-launch" | "deprecated";
+                kind?: "island" | "archipelago" | "special-zone" | "coastal-city" | "city" | "municipality" | "ward" | "estuary";
             };
             header?: never;
             path?: never;
@@ -5666,6 +6525,33 @@ export interface operations {
                     "application/json": components["schemas"]["Operator"][];
                 };
             };
+            /** @description Unprocessable: DTO validation failure or a domain business error (errorCode). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ValidationErrorResponse"] | components["schemas"]["BusinessErrorResponse"];
+                };
+            };
+            /** @description Too many requests. Retry after 60 seconds for every 429 — no need to inspect the body. Two sources: the per-booking 120140 retry cooldown (5 attempts / 60 s per booking) and the edge throttler (no business code in the body). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HttpErrorResponse"] | components["schemas"]["BusinessErrorResponse"];
+                };
+            };
+            /** @description Unexpected server error; the body is not a contract. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HttpErrorResponse"];
+                };
+            };
         };
     };
     PublicOperatorsController_getNationals_v1: {
@@ -5687,6 +6573,24 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["OperatorNational"][];
+                };
+            };
+            /** @description Too many requests. Retry after 60 seconds for every 429 — no need to inspect the body. Two sources: the per-booking 120140 retry cooldown (5 attempts / 60 s per booking) and the edge throttler (no business code in the body). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HttpErrorResponse"] | components["schemas"]["BusinessErrorResponse"];
+                };
+            };
+            /** @description Unexpected server error; the body is not a contract. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HttpErrorResponse"];
                 };
             };
         };
@@ -5756,6 +6660,42 @@ export interface operations {
                     "application/json": components["schemas"]["Organization"];
                 };
             };
+            /** @description API key missing or invalid. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HttpErrorResponse"];
+                };
+            };
+            /** @description Access denied: permission not granted to this API key, unknown/foreign id, or caller IP not allowed. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HttpErrorResponse"];
+                };
+            };
+            /** @description Too many requests. Retry after 60 seconds for every 429 — no need to inspect the body. Two sources: the per-booking 120140 retry cooldown (5 attempts / 60 s per booking) and the edge throttler (no business code in the body). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HttpErrorResponse"] | components["schemas"]["BusinessErrorResponse"];
+                };
+            };
+            /** @description Unexpected server error; the body is not a contract. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HttpErrorResponse"];
+                };
+            };
         };
     };
     OrganizationsController_getReservableCredit_v1: {
@@ -5773,6 +6713,51 @@ export interface operations {
                 };
                 content: {
                     "application/json": number;
+                };
+            };
+            /** @description API key missing or invalid. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HttpErrorResponse"];
+                };
+            };
+            /** @description Access denied: permission not granted to this API key, unknown/foreign id, or caller IP not allowed. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HttpErrorResponse"];
+                };
+            };
+            /** @description Not found: either a Nest default body (unknown route) or a service-thrown body with a `{status, errors}` shape. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HttpErrorResponse"] | components["schemas"]["ServiceErrorResponse"];
+                };
+            };
+            /** @description Too many requests. Retry after 60 seconds for every 429 — no need to inspect the body. Two sources: the per-booking 120140 retry cooldown (5 attempts / 60 s per booking) and the edge throttler (no business code in the body). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HttpErrorResponse"] | components["schemas"]["BusinessErrorResponse"];
+                };
+            };
+            /** @description Unexpected server error; the body is not a contract. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HttpErrorResponse"];
                 };
             };
         };
@@ -5977,6 +6962,51 @@ export interface operations {
                     "application/json": components["schemas"]["VoyageCountSummary"][];
                 };
             };
+            /** @description API key missing or invalid. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HttpErrorResponse"];
+                };
+            };
+            /** @description Access denied: permission not granted to this API key, unknown/foreign id, or caller IP not allowed. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HttpErrorResponse"];
+                };
+            };
+            /** @description Unprocessable: DTO validation failure or a domain business error (errorCode). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ValidationErrorResponse"] | components["schemas"]["BusinessErrorResponse"];
+                };
+            };
+            /** @description Too many requests. Retry after 60 seconds for every 429 — no need to inspect the body. Two sources: the per-booking 120140 retry cooldown (5 attempts / 60 s per booking) and the edge throttler (no business code in the body). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HttpErrorResponse"] | components["schemas"]["BusinessErrorResponse"];
+                };
+            };
+            /** @description Unexpected server error; the body is not a contract. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HttpErrorResponse"];
+                };
+            };
         };
     };
     VoyagesController_findAllRelateByLocationAndDate_v1: {
@@ -6001,13 +7031,58 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description OK */
+            /** @description The records have been successfully retrieved. */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": components["schemas"]["CursorInfinityPaginationVoyageWithAdditionsResponseDto"];
+                };
+            };
+            /** @description API key missing or invalid. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HttpErrorResponse"];
+                };
+            };
+            /** @description Access denied: permission not granted to this API key, unknown/foreign id, or caller IP not allowed. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HttpErrorResponse"];
+                };
+            };
+            /** @description Unprocessable: DTO validation failure or a domain business error (errorCode). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ValidationErrorResponse"] | components["schemas"]["BusinessErrorResponse"];
+                };
+            };
+            /** @description Too many requests. Retry after 60 seconds for every 429 — no need to inspect the body. Two sources: the per-booking 120140 retry cooldown (5 attempts / 60 s per booking) and the edge throttler (no business code in the body). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HttpErrorResponse"] | components["schemas"]["BusinessErrorResponse"];
+                };
+            };
+            /** @description Unexpected server error; the body is not a contract. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HttpErrorResponse"];
                 };
             };
         };
@@ -6036,13 +7111,58 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description OK */
+            /** @description The records have been successfully retrieved. */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": components["schemas"]["CursorInfinityPaginationVoyageWithAdditionsResponseDto"];
+                };
+            };
+            /** @description API key missing or invalid. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HttpErrorResponse"];
+                };
+            };
+            /** @description Access denied: permission not granted to this API key, unknown/foreign id, or caller IP not allowed. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HttpErrorResponse"];
+                };
+            };
+            /** @description Unprocessable: DTO validation failure or a domain business error (errorCode). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ValidationErrorResponse"] | components["schemas"]["BusinessErrorResponse"];
+                };
+            };
+            /** @description Too many requests. Retry after 60 seconds for every 429 — no need to inspect the body. Two sources: the per-booking 120140 retry cooldown (5 attempts / 60 s per booking) and the edge throttler (no business code in the body). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HttpErrorResponse"] | components["schemas"]["BusinessErrorResponse"];
+                };
+            };
+            /** @description Unexpected server error; the body is not a contract. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HttpErrorResponse"];
                 };
             };
         };
@@ -6065,6 +7185,51 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Voyage"];
+                };
+            };
+            /** @description API key missing or invalid. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HttpErrorResponse"];
+                };
+            };
+            /** @description Access denied: permission not granted to this API key, unknown/foreign id, or caller IP not allowed. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HttpErrorResponse"];
+                };
+            };
+            /** @description Not found: either a Nest default body (unknown route) or a service-thrown body with a `{status, errors}` shape. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HttpErrorResponse"] | components["schemas"]["ServiceErrorResponse"];
+                };
+            };
+            /** @description Too many requests. Retry after 60 seconds for every 429 — no need to inspect the body. Two sources: the per-booking 120140 retry cooldown (5 attempts / 60 s per booking) and the edge throttler (no business code in the body). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HttpErrorResponse"] | components["schemas"]["BusinessErrorResponse"];
+                };
+            };
+            /** @description Unexpected server error; the body is not a contract. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HttpErrorResponse"];
                 };
             };
         };

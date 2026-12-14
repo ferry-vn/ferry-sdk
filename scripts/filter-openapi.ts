@@ -76,14 +76,7 @@ export const SDK_OPERATIONS = [
  * Response corrections (status code → JSON schema), verified in backend source.
  * Keys are `METHOD path`.
  */
-export const RESPONSE_PATCHES: Record<string, { status: string; schema: Json; reason: string }> = {
-  'GET /api/v1/organizations/reservable-credit': {
-    status: '200',
-    schema: { type: 'number', description: 'Credit (VND) the organization can still reserve from its parent chain.' },
-    reason:
-      'OrganizationsController.getReservableCredit returns a bare number (organizations.service.ts); the decorator claims OrganizationSettings',
-  },
-};
+export const RESPONSE_PATCHES: Record<string, { status: string; schema: Json; reason: string }> = {};
 
 /**
  * Property corrections (`Schema.property` → JSON schema), verified in backend

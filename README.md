@@ -76,7 +76,7 @@ Claude Desktop: open `ferry-mcp.mcpb` from the [release](https://github.com/ferr
 | Create a booking | Charges nothing and holds no seats. The booking starts unpaid, with a payment deadline. |
 | Issue tickets (`confirmToIssue`) | Charges your organization's balance and credit (a customer shortfall is recorded as debt), then orders from the operator; automated operators can take minutes. The CLI asks for confirmation. **The MCP server never exposes it.** |
 | Retries | The API has no idempotency keys, so the SDK never retries a POST. After a network error, check `booking list` before sending again. |
-| Webhooks | Not signed and delivered once, with no retries. Put a secret token in the URL (`safeEqual`) and reconcile through the API. |
+| Webhooks | Standard Webhooks signing (`webhook-id`, `webhook-timestamp`, `webhook-signature`) when the organization enables it. Up to 4 deliveries, 30s / 5min / 30min apart; dedupe on `webhook-id`. Verify the raw body; do not put the secret in the URL. |
 
 MCP write tools (`create_customer`, `create_booking`, `request_cancellation`) are off unless `FERRY_MCP_ENABLE_WRITES=true`; each call is confirmed by the user, counted against a write budget and written to an audit log. Payments, ticket issuance, balances and organization administration are never available over MCP.
 
